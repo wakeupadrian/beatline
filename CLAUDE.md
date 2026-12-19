@@ -35,8 +35,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 |---|---|
 | `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → match → sfx → music → mqtt (CDN) → avatars → net → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
-| `songs.js` | `window.SONGS`: 521 Chart-Songs |
-| `playlist.js` | hängt 1.980 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
+| `songs.js` | `window.SONGS`: 516 Chart-Songs |
+| `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
 | `music.js` | `window.MUSIC`: sucht Ausschnitt + Cover bei Apple, Cache in localStorage |
 | `sfx.js` | Einlogg-Sound (Arcade) und Timer-Piepen per WebAudio, senkt den Song kurz ab (Ducking) |
@@ -63,10 +63,11 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## Datenformate
 
-**Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat]`
+**Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat, Apple-id]`
 - `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht).
-- `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 496 von 521 haben einen Monat.
+- `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 493 von 516 haben einen Monat.
 - `playlist.js` wird nach `songs.js` geladen und hängt hinten an, damit die Indizes der Chart-Songs gleich bleiben. Jahr/Monat dort = Veröffentlichung von Album bzw. Single laut Apple Music; ausgegraute Spotify-Titel und Songs ohne Datum sind nicht drin.
+- `Apple-id`: Track-Nummer bei Apple Music, bevorzugt die **Explicit-Version** (die Apple-Suche liefert nur noch zensierte). Alle Songs haben eine; Songs ganz ohne Apple-Vorschau wurden entfernt (u. a. Tic Tac Toe, „Wir sind wir“, „Horny '98“). Neue Songs ohne id gehen auch, dann sucht das Spiel nach Interpret + Titel.
 - Die **Karten-id ist der Index in `SONGS`**. Zeilen einfügen/verschieben ändert Indizes, laufende gespeicherte Partien passen dann nicht mehr (nur ein lokales Problem, nach Neustart der Partie ok).
 - Jahre stammen ursprünglich aus Modellwissen; Monate aus der Wikipedia-Infobox (vor Wikidata, weil Wikidata-P577 oft Chart- statt Release-Daten hat). Bei Widerspruch zwischen Quellen wurde das frühere Datum genommen.
 
@@ -123,11 +124,13 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
 - Decks „Charts – 50 years“, „German charts“, „US charts“ und „Adrian's playlist“ (1.980 Songs, `playlist.js`), jeweils mit Beschreibung.
 - Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
+- Musik robust: Warten statt Hängen bei Apple-Sperre, Songs ohne Vorschau werden vorab aussortiert.
+- Explicit-Versionen: jeder Song hat seine Apple-id (6. Feld), Songs ganz ohne Apple-Vorschau entfernt.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 
 **Offene Punkte / bekannte Grenzen:**
-- 25 Songs ohne Monat (13 deutsche Hits ohne genaues Datum in Wikipedia, 12 mit Single im Vorjahr des Chart-Jahrs, z. B. „Take On Me“, „Heart of Glass“).
+- 23 Songs ohne Monat (deutsche Hits ohne genaues Datum in Wikipedia, 12 mit Single im Vorjahr des Chart-Jahrs, z. B. „Take On Me“, „Heart of Glass“).
 - Keine Profilbilder für Samra und The Notorious B.I.G.
-- Apple liefert manchmal Sampler-Cover oder findet keinen Ausschnitt (Song wird dann ersetzt).
+- Apple liefert manchmal Sampler-Cover (z. B. ABBA aus einer Best-of). 5 Songs gibt es bei Apple nur zensiert (u. a. „Crank That“, „My Heart Will Go On“).
 - Online hängt am öffentlichen HiveMQ-Broker (kein eigener Server, keine Verschlüsselung).
