@@ -3,11 +3,14 @@
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const card = id => { const s = SONGS[id]; return { id, y: s[0], a: s[1], t: s[2], m: s[3] }; };
-const year = id => SONGS[id][0];
+// Online-Gäste nehmen die Songdaten der sichtbaren Karten vom Host (S.game.songs), nicht aus ihrer eigenen Songliste:
+// Hat ein Gerät eine andere Version von songs.js/playlist.js geladen, zeigt die Karten-id (= Index) sonst einen falschen Song.
+const songOf = id => (NET.role === 'guest' && S.game && S.game.songs && S.game.songs[id]) || SONGS[id];
+const card = id => { const s = songOf(id); return { id, y: s[0], a: s[1], t: s[2], m: s[3] }; };
+const year = id => songOf(id)[0];
 // Schwierigkeit „Month/Year“: Songs haben als 5. Feld den Veröffentlichungsmonat (0 = unbekannt)
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const monthOf = id => SONGS[id][4] || 0;
+const monthOf = id => songOf(id)[4] || 0;
 const byMonth = () => !!(S.game && S.game.months);
 // Sortierwert: im Monatsmodus Jahr + Monat, sonst nur das Jahr
 const when = id => (byMonth() ? year(id) * 12 + Math.max(monthOf(id), 1) - 1 : year(id));
@@ -331,7 +334,7 @@ function nextTurn() {
 
 // ---------- Musik (Apple-Ausschnitte im Browser) ----------
 // 6. Feld = Apple-Track-id (bevorzugt die Explicit-Version), sonst Suche nach Interpret + Titel
-const resolveSong = id => MUSIC.resolve(SONGS[id][1], SONGS[id][2], SONGS[id][5]);
+const resolveSong = id => { const s = songOf(id); return MUSIC.resolve(s[1], s[2], s[5]); };
 async function prepareTrack(id) {
   if (id === null || id === undefined) return;
   if (U.track[id] !== undefined && U.track[id] !== 'loading') { maybeAutoplay(id); prefetchAhead(); return; }
@@ -351,7 +354,7 @@ async function prepareTrack(id) {
     // Mehrere Songs hintereinander „nicht gefunden“ heißt fast immer: Apple bremst gerade. Dann warten statt weiter zu überspringen.
     if ((U.missRun = (U.missRun || 0) + 1) >= 3) {
       delete U.track[id];
-      MUSIC.forget(SONGS[id][1], SONGS[id][2]);
+      MUSIC.forget(songOf(id)[1], songOf(id)[2]);
       retryTrack(id, 'Apple is slow right now – waiting a moment…');
       return;
     }
@@ -1123,6 +1126,16 @@ function publicState() {
     trackUrl: hidden && t && t !== 'loading' ? t.url : null,
     curCover: !hidden && t && t !== 'loading' ? t.cover || null : null,
   };
+  // Songdaten aller Karten, die Gäste sehen dürfen (siehe songOf). Die verdeckte Karte bleibt draußen.
+  const ids = new Set();
+  g.players.forEach(P => P.timeline.forEach(id => ids.add(id)));
+  if (!hidden && g.current >= 0) ids.add(g.current);
+  if (g.result) {
+    if (g.result.cardId >= 0 && (!hidden || g.result.cardId !== g.current)) ids.add(g.result.cardId);
+    (g.result.snap || []).forEach(id => ids.add(id));
+  }
+  out.game.songs = {};
+  ids.forEach(id => { if (SONGS[id]) out.game.songs[id] = SONGS[id]; });
   return out;
 }
 

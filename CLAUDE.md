@@ -99,6 +99,7 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile, Spielstände und offene Räume verloren). Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
 - **Host** rechnet das Spiel, abonniert `act` + `hello`, veröffentlicht den Stand als retained `state` (`publicState()`: Stapel nur als Anzahl, verdeckte Karte als `-1`, damit Gäste nichts sehen).
 - **Gast** abonniert nur `state`, schickt Züge über `act` und meldet sich mit `hello {cid, name, avatar}`.
+- **Songdaten kommen vom Host:** `publicState()` schickt in `game.songs` die Song-Zeilen aller Karten mit, die Gäste sehen dürfen (Zeitstrahlen, aufgedeckte Karte; die verdeckte nie). Gäste lesen Karten über `songOf(id)` daraus statt aus ihrer eigenen `SONGS`-Liste. Grund: Die Karten-id ist ein Index; hat ein Gerät eine andere Version von `songs.js`/`playlist.js` geladen (z. B. alter Tab oder Songs entfernt), zeigte der Gast sonst falsche Titel, Interpreten und Jahre.
 - `cid` = zufällige Geräte-id in `localStorage['jg.cid']`; Rolle/Raum in `jg.net`, damit Neuladen wieder in den Raum führt.
 - Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
 - Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
