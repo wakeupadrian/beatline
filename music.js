@@ -7,6 +7,9 @@ window.MUSIC = (() => {
   try { localStorage.removeItem('jg.itcache.v1'); localStorage.removeItem('jg.itcache.v2'); } catch { /* egal */ }
   let cache = {};
   try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { cache = {}; }
+  // „Nicht gefunden“ wird nicht mehr dauerhaft gemerkt: bei einer kurzen Apple-Sperre sähe das sonst für immer so aus
+  for (const k in cache) if (!cache[k]) delete cache[k];
+  const miss = new Set();   // nur für diese Sitzung
   const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
 
   const BAD = /karaoke|tribute|made famous|in the style of|cover version|originally performed|instrumental version|backing track|8-bit|lullaby|piano version/i;
@@ -17,7 +20,7 @@ window.MUSIC = (() => {
 
   async function search(term, country) {
     const url = 'https://itunes.apple.com/search?' + new URLSearchParams({ term, entity: 'song', limit: '25', country, media: 'music' });
-    const r = await fetch(url);
+    const r = await fetch(url).catch(() => { throw new Error('Apple is not responding'); });
     if (!r.ok) throw new Error('Apple search is not responding (' + r.status + ')');
     return (await r.json()).results || [];
   }
@@ -43,10 +46,33 @@ window.MUSIC = (() => {
   // Cover in guter Auflösung (Apple liefert 100x100, die Adresse lässt sich hochstellen)
   const bigCover = u => u ? u.replace(/\/\d+x\d+bb\./, '/400x400bb.') : null;
 
+  // Direkt über die Apple-Track-id (6. Feld in SONGS): so kommt die unzensierte Explicit-Version,
+  // die die Suche nicht mehr liefert. Ein Track fehlt manchmal in einem Store, dann im anderen schauen.
+  async function lookup(id) {
+    for (const country of ['US', 'DE']) {
+      const r = await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams({ id, country })).catch(() => { throw new Error('Apple is not responding'); });
+      if (!r.ok) throw new Error('Apple is not responding (' + r.status + ')');
+      const x = ((await r.json()).results || []).find(t => t.previewUrl);
+      if (x) return x;
+    }
+    return null;
+  }
+
   // Liefert { url, cover } oder null (nicht gefunden)
-  async function resolve(artist, title) {
+  async function resolve(artist, title, appleId) {
+    if (appleId) {
+      const k = 'id:' + appleId;
+      if (k in cache) return cache[k];
+      const x = await lookup(appleId);
+      if (x) {
+        cache[k] = { url: x.previewUrl, cover: bigCover(x.artworkUrl100 || x.artworkUrl60) };
+        saveCache();
+        return cache[k];
+      }
+    }
     const key = artist + '|' + title;
     if (key in cache) return cache[key];
+    if (miss.has(key)) return null;
     const terms = [firstArtist(artist) + ' ' + cleanTitle(title), cleanTitle(title)];
     let hit = null, where = 'DE';
     outer:
@@ -63,7 +89,8 @@ window.MUSIC = (() => {
         if (alt && !isComp(alt)) hit = alt;
       } catch { /* dann eben der Sampler */ }
     }
-    cache[key] = hit ? { url: hit.previewUrl, cover: bigCover(hit.artworkUrl100 || hit.artworkUrl60) } : null;
+    if (!hit) { miss.add(key); return null; }
+    cache[key] = { url: hit.previewUrl, cover: bigCover(hit.artworkUrl100 || hit.artworkUrl60) };
     saveCache();
     return cache[key];
   }
@@ -103,5 +130,8 @@ window.MUSIC = (() => {
     }, ms);
   }
 
-  return { resolve, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
+  // Song noch einmal frisch nachschlagen (nach einer Apple-Sperre)
+  const forget = (artist, title) => miss.delete(artist + '|' + title);
+
+  return { resolve, forget, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
 })();

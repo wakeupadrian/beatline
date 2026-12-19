@@ -87,7 +87,11 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - **Klicks:** Event-Delegation über `data-act="…"` → Objekt `ACTIONS`. Eingabefelder über `data-bind`. Aktionen in `HOST_ONLY` darf online nur der Host.
 - **Spielzüge:** `game(act, data)` → lokal/Host führt `runGame()` aus, Gast schickt per `NET.sendAction` an den Host. Jede Aktion trägt `key = phaseKey(g)`; veraltete Aktionen (jemand war schneller) werden ignoriert. `controls(p, from)` prüft, ob ein Gerät für Spieler `p` handeln darf.
 - **Reihenfolge-Logik:** `when(id)` liefert den Sortierwert (Jahr bzw. Jahr·12+Monat im Monatsmodus), `slotValid()`, `insertSorted()`, `dateLabel(id)` für die Kartenbeschriftung.
-- **Musik:** Startet automatisch und läuft in Schleife bis zum Aufdecken; blockiert der Browser Autoplay, Plattenspieler antippen. Song ohne Ausschnitt wird automatisch ersetzt.
+- **Musik:** Startet automatisch und läuft in Schleife bis zum Aufdecken; blockiert der Browser Autoplay, Plattenspieler antippen.
+  - `prefetchAhead()` schlägt die nächsten Karten (offene Startkarten + oberste Stapelkarte) vorab nach: gefunden → nächster Zug ohne Wartezeit, ohne Vorschau → still aussortiert (`U.dead`, kommt beim Neumischen nicht zurück).
+  - Antwortet Apple nicht (z. B. Sperre wegen zu vieler Anfragen, HTTP 429), wartet `retryTrack()` 3/6/12/20 s und versucht denselben Song erneut. Ab 3 „nicht gefunden“ am Stück wird ebenfalls gewartet statt übersprungen.
+  - „Nicht gefunden“ wird nur pro Sitzung gemerkt, nie dauerhaft im Cache.
+  - Optionales 6. Song-Feld = Apple-Track-id: dann `lookup?id=` statt Suche (liefert die unzensierte Explicit-Version, die die Suche nicht mehr findet).
 
 ## Online-Modus (`net.js`)
 

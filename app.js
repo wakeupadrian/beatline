@@ -64,6 +64,7 @@ const U = {
   rulesOpen: false,
   toast: null,
   track: {},            // cardId -> 'loading' | {url} | null
+  dead: new Set(),      // Karten ohne Apple-Vorschau (diese Sitzung) – werden aussortiert
   playing: false,
   autoKey: null,        // welcher Song zuletzt automatisch gestartet wurde
   netCode: '',
@@ -118,7 +119,8 @@ function poolFor(st) {
 
 // ---------- Spiellogik ----------
 function draw(g) {
-  if (!g.deck.length && g.discard.length) { g.deck = shuffle(g.discard); g.discard = []; }
+  // Songs ohne Vorschau (U.dead) kommen beim Neumischen nicht zurück
+  if (!g.deck.length && g.discard.length) { g.deck = shuffle(g.discard.filter(id => !U.dead.has(id))); g.discard = []; }
   return g.deck.length ? g.deck.pop() : null;
 }
 
@@ -328,35 +330,80 @@ function nextTurn() {
 }
 
 // ---------- Musik (Apple-Ausschnitte im Browser) ----------
+// 6. Feld = Apple-Track-id (bevorzugt die Explicit-Version), sonst Suche nach Interpret + Titel
+const resolveSong = id => MUSIC.resolve(SONGS[id][1], SONGS[id][2], SONGS[id][5]);
 async function prepareTrack(id) {
   if (id === null || id === undefined) return;
-  if (U.track[id] !== undefined && U.track[id] !== 'loading') { maybeAutoplay(id); return; }
+  if (U.track[id] !== undefined && U.track[id] !== 'loading') { maybeAutoplay(id); prefetchAhead(); return; }
   if (U.track[id] === 'loading') return;
   U.track[id] = 'loading';
   render();
   try {
-    const c = card(id);
-    U.track[id] = await MUSIC.resolve(c.a, c.t);
+    U.track[id] = await resolveSong(id);
   } catch (e) {
+    // Apple antwortet nicht (Sperre wegen zu vieler Anfragen, Netz weg): nicht aufgeben, sondern warten und neu versuchen
     delete U.track[id];
-    toast('Music search failed: ' + e.message + ' – are you online?', 'error');
-    render();
+    retryTrack(id, 'Apple is busy – trying again in a moment…');
     return;
   }
   const g = S.game;
   if (g && g.current === id && U.track[id] === null && (g.phase === 'place' || g.phase === 'start') && g.slot === null) {
-    // Kein Ausschnitt gefunden: kostenlos durch einen neuen Song ersetzen
-    g.discard.push(id);
+    // Mehrere Songs hintereinander „nicht gefunden“ heißt fast immer: Apple bremst gerade. Dann warten statt weiter zu überspringen.
+    if ((U.missRun = (U.missRun || 0) + 1) >= 3) {
+      delete U.track[id];
+      MUSIC.forget(SONGS[id][1], SONGS[id][2]);
+      retryTrack(id, 'Apple is slow right now – waiting a moment…');
+      return;
+    }
+    // Kein Ausschnitt gefunden: still durch einen neuen Song ersetzen
+    U.dead.add(id);
     g.current = draw(g);
     if (g.phase === 'start') g.players[g.turn].start = g.current;
-    toast('One song had no preview – it was replaced.');
     render();
     prepareTrack(g.current);
     return;
   }
-  if (U.track[id]) MUSIC.preload(U.track[id].url);
+  if (U.track[id]) { MUSIC.preload(U.track[id].url); U.missRun = 0; U.retries = 0; }
   maybeAutoplay(id);
   render();
+  prefetchAhead();
+}
+
+// Wartet immer länger (3 s, 6 s, 12 s, dann alle 20 s) und lädt den Song erneut, solange er noch dran ist
+function retryTrack(id, msg) {
+  const n = U.retries = (U.retries || 0) + 1;
+  if (n === 1 || n % 3 === 0) toast(msg);
+  render();
+  clearTimeout(U.retryT);
+  U.retryT = setTimeout(() => {
+    const g = S.game;
+    if (g && S.screen === 'game' && g.current === id && U.track[id] === undefined) prepareTrack(id);
+  }, Math.min(20000, 3000 * 2 ** (n - 1)));
+}
+
+// Kommende Karten (offene Startkarten + oberste Stapelkarte) vorab bei Apple nachschlagen:
+// gefunden → nächster Zug startet ohne Wartezeit; keine Vorschau → leise aussortieren, bevor sie dran ist.
+async function prefetchAhead() {
+  const g = S.game;
+  if (!g || NET.role === 'guest' || !Array.isArray(g.deck) || U.prefetching) return;
+  U.prefetching = true;
+  try {
+    for (let n = 0; n < 12; n++) {
+      if (S.game !== g || S.screen !== 'game') return;
+      const starts = g.players.filter(P => P.start != null && P.start !== g.current && !P.timeline.includes(P.start));
+      const next = [...starts.map(P => P.start), g.deck[g.deck.length - 1]].find(id => id != null && U.track[id] === undefined);
+      if (next === undefined) return;
+      const t = await resolveSong(next);
+      if (S.game !== g) return;
+      if (t) { if (U.track[next] === undefined) U.track[next] = t; continue; }
+      U.dead.add(next);
+      const P = g.players.find(P => P.start === next);
+      if (P) P.start = draw(g);
+      else { const i = g.deck.lastIndexOf(next); if (i >= 0) g.deck.splice(i, 1); }
+      save();
+    }
+  } catch { /* Apple gerade nicht erreichbar – dann eben beim Ziehen */ }
+  finally { U.prefetching = false; }
 }
 
 function maybeAutoplay(id) {
@@ -388,7 +435,7 @@ async function playCurrent(fromStart, quiet) {
   }
   let t = U.track[g.current];
   if (t === undefined || t === 'loading') {
-    try { t = U.track[g.current] = await MUSIC.resolve(card(g.current).a, card(g.current).t); }
+    try { t = U.track[g.current] = await resolveSong(g.current); }
     catch (e) { toast('Music search failed: ' + e.message, 'error'); return; }
   }
   if (!t) { prepareTrack(g.current); return; }
@@ -581,7 +628,7 @@ const ACTIONS = {
   async 'sound-test'() {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
-      const t = await MUSIC.resolve(SONGS[id][1], SONGS[id][2]);
+      const t = await resolveSong(id);
       if (!t) { toast('Test song not found.', 'error'); return; }
       await MUSIC.play(t.url, true);
       toast('Hear something? Then you\'re all set. (Stops in 5 seconds)');
@@ -1202,9 +1249,8 @@ async function pumpCovers() {
   while (coverQ.length) {
     const id = coverQ.shift();
     if (id in U.covers) continue;
-    const c = card(id);
     try {
-      const r = await MUSIC.resolve(c.a, c.t);
+      const r = await resolveSong(id);
       U.covers[id] = r ? r.cover || null : null;
     } catch {
       U.covers[id] = null;
