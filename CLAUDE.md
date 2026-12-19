@@ -1,9 +1,9 @@
-# Jahrgang – Projektdoku für Claude
+# Beatline – Projektdoku für Claude
 
-Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt die Karte an die richtige Stelle seines Zeitstrahls und tippt Titel und Interpret. Wer zuerst 10 Karten in richtiger Reihenfolge hat, gewinnt. Das Prinzip ist an Hitster angelehnt, Name, Regeln und Look sind eigene.
+Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt die Karte an die richtige Stelle seines Zeitstrahls und tippt Titel und Interpret. Wer zuerst 10 Karten in richtiger Reihenfolge hat, gewinnt. Das Prinzip ist an Hitster angelehnt, Name, Regeln und Look sind eigene. Früher hieß das Spiel „Jahrgang“ (Repo `hitster`); seit 19.12.2026 heißt es **Beatline**. Der lokale Ordner heißt weiterhin `jahrgang/`.
 
-- **Live:** https://wakeupadrian.github.io/hitster/ (GitHub Pages, Branch `main`, Ordner-Root)
-- **Repo:** https://github.com/wakeupadrian/hitster (öffentlich)
+- **Live:** https://wakeupadrian.github.io/beatline/ (GitHub Pages, Branch `main`, Ordner-Root). Die alte Adresse `/hitster/` funktioniert nicht mehr.
+- **Repo:** https://github.com/wakeupadrian/beatline (öffentlich)
 - **Spieleranleitung:** `ANLEITUNG.md` (englisch, für Spieler). Diese Datei hier ist für Entwickler.
 - **Sprache:** Oberfläche komplett **englisch**. Code-Kommentare und Commit-Messages deutsch.
 
@@ -19,7 +19,7 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 ## Technik auf einen Blick
 
 - **Reines statisches HTML/CSS/JS**, kein Build, kein Framework, keine Abhängigkeiten außer `mqtt.js` vom CDN (unpkg, mit SRI-Hash).
-- **Lokal starten:** `Jahrgang starten.command` doppelklicken, oder `python3 -m http.server 8765 --bind 127.0.0.1` im Ordner. Dann http://127.0.0.1:8765/.
+- **Lokal starten:** `Beatline starten.command` doppelklicken, oder `python3 -m http.server 8765 --bind 127.0.0.1` im Ordner. Dann http://127.0.0.1:8765/.
 - **Musik:** iTunes Search API (`itunes.apple.com/search`), 30-s-`previewUrl` direkt im `<audio>`. Kein Konto, kein Spotify (Spotify wurde bewusst entfernt: brauchte Premium und Login).
 - **Online:** öffentlicher MQTT-Broker HiveMQ (`wss://broker.hivemq.com:8884/mqtt`), Host-autoritativ.
 - **Speicher:** alles in `localStorage`, kein Server.
@@ -45,7 +45,7 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 | `avatars/` | 256×256-JPGs + `CREDITS.md` (Lizenznachweise, muss bleiben) |
 | `style.css` | Design inkl. Dark Mode (`[data-theme=dark]`) |
 | `ANLEITUNG.md` | Spieleranleitung (englisch) |
-| `Jahrgang starten.command` | Startet den lokalen Server auf Port 8765 |
+| `Beatline starten.command` | Startet den lokalen Server auf Port 8765 |
 
 ## Spielregeln (so wie sie im Code umgesetzt sind)
 
@@ -96,7 +96,7 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## Online-Modus (`net.js`)
 
-- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello}`. Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
+- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile, Spielstände und offene Räume verloren). Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
 - **Host** rechnet das Spiel, abonniert `act` + `hello`, veröffentlicht den Stand als retained `state` (`publicState()`: Stapel nur als Anzahl, verdeckte Karte als `-1`, damit Gäste nichts sehen).
 - **Gast** abonniert nur `state`, schickt Züge über `act` und meldet sich mit `hello {cid, name, avatar}`.
 - `cid` = zufällige Geräte-id in `localStorage['jg.cid']`; Rolle/Raum in `jg.net`, damit Neuladen wieder in den Raum führt.

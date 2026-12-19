@@ -1,10 +1,10 @@
-# Jahrgang – the music timeline game
+# Beatline – the music timeline game
 
 A 30-second preview plays, you drag the card into your timeline and type title and artist. First to 10 cards in the right order wins. 2–8 players, solo or in up to 4 teams, ~520 chart hits from Germany and the USA (1976–2025).
 
 ## Start
 
-Double-click **“Jahrgang starten.command”**. It opens `http://127.0.0.1:8765/` in your browser.
+Double-click **“Beatline starten.command”**. It opens `http://127.0.0.1:8765/` in your browser.
 Keep the Terminal window open while you play.
 
 > If macOS complains the first time: right-click the file → “Open” → “Open”.
@@ -106,6 +106,6 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `songs.js` | Song list (charts) |
 | `playlist.js` | Adrian's playlist (deck “Adrian's playlist”) |
 | `style.css` | Design |
-| `Jahrgang starten.command` | Starts the local server |
+| `Beatline starten.command` | Starts the local server |
 
 Game state, profile and found previews are saved in the browser (localStorage). Only the searches to Apple, loading the previews and online rooms use the network.

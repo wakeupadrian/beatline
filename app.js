@@ -1,4 +1,4 @@
-// Jahrgang – Musik-Zeitstrahl-Spiel. Spiellogik + Oberfläche.
+// Beatline – Musik-Zeitstrahl-Spiel. Spiellogik + Oberfläche.
 'use strict';
 
 const $ = s => document.querySelector(s);
@@ -1286,7 +1286,7 @@ const BACK_LOGO = `<svg class="back-logo" viewBox="0 0 100 100" aria-hidden="tru
   <circle cx="50" cy="50" r="15" fill="#ff6b35"/><circle cx="50" cy="50" r="2.5" fill="#0b0a09"/>
 </svg>`;
 function backCard(cls = '', attrs = '') {
-  return `<div class="tcard back ${cls}" ${attrs}>${BACK_LOGO}<span class="back-word">Jahrgang</span></div>`;
+  return `<div class="tcard back ${cls}" ${attrs}>${BACK_LOGO}<span class="back-word">Beatline</span></div>`;
 }
 
 // Vorderseite: Cover, Jahr, Titel, Interpret
@@ -1333,7 +1333,7 @@ function header() {
   else if (S.screen === 'room' || U.joinCode) btn = `<button class="ghost small" data-act="back-home">Back</button>`;
   const dark = theme === 'dark';
   return `<header class="top">
-    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">the music timeline game</span></div>
+    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Beatline</span><span class="brand-sub">the music timeline game</span></div>
     <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? '☀' : '☾'}</button></div>
   </header>${settingsPop()}`;
 }
@@ -1514,7 +1514,7 @@ function roomView() {
   return `<main class="room">
     <div class="room-top">
       ${codeBox}
-      <div class="room-title"><h1>Jahrgang</h1><p>${online ? (guest ? 'Online room' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
+      <div class="room-title"><h1>Beatline</h1><p>${online ? (guest ? 'Online room' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
       <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${st.teams ? teamCount(st) + ' teams' : 'Solo'}</em></div>
     </div>
     <section class="room-table">
