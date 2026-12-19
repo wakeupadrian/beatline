@@ -7,41 +7,41 @@ const card = id => { const s = SONGS[id]; return { id, y: s[0], a: s[1], t: s[2]
 const year = id => SONGS[id][0];
 
 const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
-const LEVELS = {
-  original: { label: 'Original', tokens: 2, earn: true, hint: 'Position muss stimmen' },
-  profi: { label: 'Profi', tokens: 5, earn: false, hint: 'Position + Interpret + Titel' },
-  experte: { label: 'Experte', tokens: 3, earn: false, hint: 'Position + Interpret + Titel + exaktes Jahr' },
-};
-const MAX_TOKENS = 5;
+const TIMER_MS = 10_000;
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
-const STORE = 'jg.state.v1';
+const STORE = 'jg.state.v2';
 
 // ---------- Zustand ----------
 function freshState() {
   return {
     screen: 'setup',
     settings: {
-      mode: 'classic', target: 10, market: 'ALL', from: MIN_YEAR, to: MAX_YEAR,
-      players: [{ name: 'Spieler 1', level: 'original' }, { name: 'Spieler 2', level: 'original' }],
+      teams: false, target: 10, market: 'ALL', from: MIN_YEAR, to: MAX_YEAR,
+      players: [{ name: 'Spieler 1', members: '' }, { name: 'Spieler 2', members: '' }],
     },
     game: null,
   };
 }
 let S = (() => { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } })();
 if (!S.settings) S = freshState();
+localStorage.removeItem('jg.state.v1');
 
 // Nur für die Oberfläche, wird nicht gespeichert
 const U = {
-  pending: null,        // Spieler-Index, der gerade eine Lücke für seinen Einspruch wählt
-  peek: false,          // Song-Info für den DJ anzeigen
+  pending: null,        // Spieler-Index, der gerade seinen Token legen will
+  peek: false,
   spModal: false,
   rulesOpen: false,
   toast: null,
   sp: { name: '', devices: [], loading: false, error: '' },
   track: {},            // cardId -> 'loading' | {uri,id} | null
   playing: false,
-  fallback: false,      // Abspielen per API ging nicht -> Link-Modus anbieten
+  fallback: false,
+  guess: { t: '', a: '' },
+  drag: null,
+  renderPending: false,
+  settle: false,        // kleine Einrast-Animation nach dem Ablegen
 };
 
 function save() { localStorage.setItem(STORE, JSON.stringify(S)); }
@@ -84,139 +84,164 @@ function insertSorted(timeline, id) {
   timeline.splice(i, 0, id);
 }
 
-function startGame() {
-  const st = S.settings;
-  const coop = st.mode === 'coop';
-  const names = st.players.map((p, i) => (p.name || '').trim() || 'Spieler ' + (i + 1));
-  const pool = shuffle(poolFor(st));
-  const needed = (coop ? 1 : names.length) + st.target * 3;
-  if (pool.length < needed) { toast('Zu wenige Songs für diese Auswahl – Zeitraum oder Charts erweitern.', 'error'); return; }
-  if (!coop && names.length < 2) { toast('Mindestens 2 Spieler.', 'error'); return; }
-
-  const g = {
-    mode: st.mode, target: st.target, deck: pool, discard: [],
-    players: [], turn: 0, current: null, phase: 'listen', slot: null,
-    challenges: [], claims: {}, result: null, log: [], winner: null, lost: false, round: 1,
-  };
-  if (coop) {
-    g.players.push({ name: names.join(', '), level: 'original', color: COLORS[1], tokens: 5, timeline: [draw(g)] });
-  } else {
-    names.forEach((name, i) => g.players.push({
-      name, level: st.players[i].level, color: COLORS[i % COLORS.length],
-      tokens: LEVELS[st.players[i].level].tokens, timeline: [draw(g)],
-    }));
-    // Wer die früheste Startkarte hat, fängt an
-    let first = 0;
-    g.players.forEach((p, i) => { if (year(p.timeline[0]) < year(g.players[first].timeline[0])) first = i; });
-    g.turn = first;
-  }
-  g.current = draw(g);
-  S.game = g;
-  S.screen = 'game';
-  U.pending = null; U.peek = false; U.playing = false; U.fallback = false;
-  log(coop ? 'Koop-Spiel gestartet. Ihr habt 5 Token.' : `Spiel gestartet – ${g.players[g.turn].name} hat die älteste Startkarte und beginnt.`);
-  render();
-  prepareTrack(g.current);
-}
-
 function log(msg) {
   const g = S.game;
   if (!g) return;
   g.log.unshift(msg);
-  g.log = g.log.slice(0, 40);
+  g.log = g.log.slice(0, 50);
+}
+
+function startGame() {
+  const st = S.settings;
+  const n = st.players.length;
+  if (n < 2) { toast('Mindestens 2 ' + (st.teams ? 'Teams' : 'Spieler') + '.', 'error'); return; }
+  const pool = shuffle(poolFor(st));
+  if (pool.length < n * (st.target + 4)) { toast('Zu wenige Songs für diese Auswahl – Zeitraum oder Charts erweitern.', 'error'); return; }
+
+  const g = {
+    teams: st.teams, target: st.target, deck: pool, discard: [],
+    players: [], turn: 0, startPlayer: 0, startDone: 0, round: 1,
+    phase: 'start', current: null, slot: null, guess: null, check: null,
+    challenges: [], timerEnd: 0, result: null, log: [], winner: null,
+  };
+  st.players.forEach((p, i) => g.players.push({
+    name: (p.name || '').trim() || (st.teams ? 'Team ' : 'Spieler ') + (i + 1),
+    members: st.teams ? (p.members || '').trim() : '',
+    color: COLORS[i % COLORS.length], tokens: 1, timeline: [], start: null,
+  }));
+  g.players.forEach(P => { P.start = draw(g); });
+  g.startPlayer = Math.floor(Math.random() * n);
+  g.turn = g.startPlayer;
+  g.current = g.players[g.turn].start;
+
+  S.game = g;
+  S.screen = 'game';
+  resetTurnUi();
+  log(`Ausgelost: ${g.players[g.turn].name} fängt an.`);
+  render();
+  toast(`Ausgelost: ${g.players[g.turn].name} fängt an!`);
+  prepareTrack(g.current);
+}
+
+function resetTurnUi() {
+  U.pending = null; U.peek = false; U.fallback = false; U.guess = { t: '', a: '' }; U.settle = false;
 }
 
 function checkWinner(preferIdx) {
   const g = S.game;
-  if (g.mode === 'coop') {
-    if (g.players[0].timeline.length >= g.target) { g.winner = 0; S.screen = 'over'; }
-    return;
-  }
-  const order = preferIdx !== undefined ? [preferIdx, ...g.players.keys()] : [...g.players.keys()];
+  const order = preferIdx !== undefined && preferIdx !== null ? [preferIdx, ...g.players.keys()] : [...g.players.keys()];
   for (const i of order) {
-    if (g.players[i].timeline.length >= g.target) { g.winner = i; S.screen = 'over'; return; }
+    if (g.players[i].timeline.length >= g.target) { g.winner = i; return true; }
   }
+  return false;
 }
 
-function nextTurn() {
-  const g = S.game;
-  g.turn = g.mode === 'coop' ? 0 : (g.turn + 1) % g.players.length;
-  if (g.mode !== 'coop' && g.turn === 0) g.round++;
-  g.current = draw(g);
-  g.phase = 'listen'; g.slot = null; g.challenges = []; g.claims = {}; g.result = null;
-  U.pending = null; U.peek = false; U.fallback = false;
-  if (g.current === null) { toast('Der Stapel ist leer – Spiel vorbei.', 'error'); S.screen = 'over'; render(); return; }
+// Startrunde: Startkarte hören, raten, aufdecken
+function loginStart() {
+  const g = S.game, P = g.players[g.turn];
+  const c = card(g.current);
+  g.guess = { t: U.guess.t.trim(), a: U.guess.a.trim() };
+  g.check = MATCH.check(g.guess, c.a, c.t);
+  P.timeline.push(g.current);
+  const lines = [];
+  if (g.check.ok) { P.tokens++; lines.push(`Richtig erkannt: +1 Token für ${P.name}!`); }
+  else lines.push('Kein Token diesmal.');
+  g.result = { lines, cardId: g.current, start: true };
+  log(`Startkarte ${P.name}: ${c.a} – ${c.t} (${c.y})${g.check.ok ? ', +1 Token' : ''}`);
+  g.phase = 'start-result';
   stopMusic();
-  render();
+}
+
+function nextAfterStart() {
+  const g = S.game;
+  g.startDone++;
+  resetTurnUi();
+  g.guess = null; g.check = null; g.result = null;
+  if (g.startDone < g.players.length) {
+    g.turn = (g.turn + 1) % g.players.length;
+    g.current = g.players[g.turn].start;
+    g.phase = 'start';
+  } else {
+    g.turn = g.startPlayer;
+    g.current = draw(g);
+    g.phase = 'place';
+    g.slot = null;
+    log('Startrunde vorbei – los geht\'s!');
+  }
   prepareTrack(g.current);
 }
 
-function reqOk(g, pIdx) {
-  const lvl = g.players[pIdx].level;
-  if (lvl === 'original') return true;
-  const c = g.claims[pIdx] || {};
-  return !!c.ta && (lvl !== 'experte' || !!c.yr);
+// Normaler Zug: Position + Titel + Interpret einloggen
+function loginPlace() {
+  const g = S.game;
+  if (g.slot === null) { toast('Zieh die Karte erst in deine Zeitleiste.', 'error'); return; }
+  const c = card(g.current);
+  g.guess = { t: U.guess.t.trim(), a: U.guess.a.trim() };
+  g.check = MATCH.check(g.guess, c.a, c.t);
+  g.challenges = [];
+  const anyone = g.players.some((P, i) => i !== g.turn && P.tokens > 0);
+  if (anyone) {
+    g.phase = 'tokens';
+    g.timerEnd = Date.now() + TIMER_MS;
+  } else {
+    reveal();
+  }
 }
 
-function evaluate() {
+function reveal() {
   const g = S.game;
+  if (g.phase !== 'tokens' && g.phase !== 'place') return;
+  U.pending = null;
   const A = g.players[g.turn];
   const y = year(g.current);
   const c = card(g.current);
+  const snap = A.timeline.slice();
   const lines = [];
   let gotCard = null;
 
-  if (g.mode === 'coop') {
-    if (slotValid(A.timeline, g.slot, y)) {
-      A.timeline.splice(g.slot, 0, g.current);
-      lines.push('Richtig einsortiert! Die Karte bleibt in eurer Zeitleiste.');
-      gotCard = 0;
-    } else {
-      A.tokens--;
-      g.discard.push(g.current);
-      lines.push(`Daneben – ${c.y} gehört woanders hin. Ein Token weg (noch ${A.tokens}).`);
-      if (A.tokens <= 0) { g.lost = true; lines.push('Keine Token mehr – das Spiel ist verloren.'); }
-    }
-    g.result = { lines, gotCard, cardId: g.current };
-    log(`${c.a} – ${c.t} (${c.y}): ${gotCard === 0 ? 'richtig' : 'falsch'}`);
-    g.phase = 'result';
-    if (g.lost) S.screen = 'over'; else checkWinner();
-    return;
-  }
+  if (g.check.ok) { A.tokens++; lines.push(`${A.name} hat Titel und Interpret richtig: +1 Token.`); }
 
-  const claim = g.claims[g.turn] || {};
-  if (A.level === 'original' && claim.ta) {
-    if (A.tokens < MAX_TOKENS) { A.tokens++; lines.push(`${A.name} hat Interpret und Titel erkannt: +1 Token.`); }
-    else lines.push(`${A.name} hat Interpret und Titel erkannt (hat schon ${MAX_TOKENS} Token).`);
-  }
-
-  const activeOk = slotValid(A.timeline, g.slot, y) && reqOk(g, g.turn);
+  const activeOk = slotValid(A.timeline, g.slot, y);
+  let thief = null;
   if (activeOk) {
     A.timeline.splice(g.slot, 0, g.current);
     gotCard = g.turn;
     lines.push(`${A.name} lag richtig und behält die Karte.`);
-    if (g.challenges.length) lines.push('Die Einspruch-Token sind weg.');
   } else {
-    if (slotValid(A.timeline, g.slot, y) && !reqOk(g, g.turn)) {
-      lines.push(`${A.name} lag zeitlich richtig, hat als ${LEVELS[A.level].label} aber nicht alles genannt.`);
-    } else {
-      lines.push(`${A.name} lag daneben.`);
-    }
-    const thief = g.challenges.find(ch => slotValid(A.timeline, ch.slot, y) && reqOk(g, ch.p));
+    lines.push(`${A.name} lag daneben.`);
+    thief = g.challenges.find(ch => slotValid(A.timeline, ch.slot, y)) || null;
     if (thief) {
-      const P = g.players[thief.p];
-      insertSorted(P.timeline, g.current);
+      insertSorted(g.players[thief.p].timeline, g.current);
       gotCard = thief.p;
-      lines.push(`Einspruch erfolgreich: ${P.name} schnappt sich die Karte!`);
+      lines.push(`${g.players[thief.p].name} lag mit dem Token richtig und schnappt sich die Karte!`);
     } else {
       g.discard.push(g.current);
-      lines.push(g.challenges.length ? 'Kein Einspruch lag richtig – die Karte fliegt raus.' : 'Die Karte fliegt raus.');
+      lines.push('Die Karte fliegt raus.');
     }
   }
-  g.result = { lines, gotCard, cardId: g.current };
-  log(`${c.a} – ${c.t} (${c.y}): ${gotCard === null ? 'niemand' : g.players[gotCard].name}`);
+  if (g.challenges.length) lines.push(`${g.challenges.length === 1 ? 'Der gelegte Token ist' : 'Alle gelegten Token sind'} weg.`);
+  let correctSlot = 0;
+  while (correctSlot < snap.length && year(snap[correctSlot]) < y) correctSlot++;
+
+  g.result = {
+    lines, gotCard, cardId: g.current, snap, slot: g.slot, activeOk,
+    challenges: g.challenges.slice(), thief: thief ? thief.p : null, correctSlot,
+  };
+  log(`${c.a} – ${c.t} (${c.y}): ${gotCard === null ? 'raus' : 'geht an ' + g.players[gotCard].name}${g.check.ok ? ' · +1 Token für ' + A.name : ''}`);
   g.phase = 'result';
-  checkWinner(gotCard === null ? undefined : gotCard);
+  stopMusic();
+  if (checkWinner(gotCard)) { S.screen = 'over'; }
+}
+
+function nextTurn() {
+  const g = S.game;
+  g.turn = (g.turn + 1) % g.players.length;
+  if (g.turn === g.startPlayer) g.round++;
+  g.current = draw(g);
+  g.phase = 'place'; g.slot = null; g.challenges = []; g.guess = null; g.check = null; g.result = null;
+  resetTurnUi();
+  if (g.current === null) { toast('Der Stapel ist leer – Spiel vorbei.', 'error'); S.screen = 'over'; return; }
+  prepareTrack(g.current);
 }
 
 // ---------- Spotify-Steuerung ----------
@@ -233,16 +258,18 @@ async function prepareTrack(id) {
     toast('Spotify-Suche fehlgeschlagen: ' + e.message, 'error');
     return;
   }
-  render();
   const g = S.game;
-  if (g && g.current === id && U.track[id] === null && g.phase === 'listen') {
+  if (g && g.current === id && U.track[id] === null && (g.phase === 'place' || g.phase === 'start') && g.slot === null) {
     // Song nicht auf Spotify gefunden: kostenlos durch einen neuen ersetzen
     g.discard.push(id);
     g.current = draw(g);
-    toast('Ein Song war auf Spotify nicht auffindbar und wurde kostenlos ersetzt.');
+    if (g.phase === 'start') g.players[g.turn].start = g.current;
+    toast('Ein Song war auf Spotify nicht auffindbar und wurde ersetzt.');
     render();
     prepareTrack(g.current);
+    return;
   }
+  render();
 }
 
 async function playCurrent() {
@@ -301,9 +328,19 @@ async function loadSpotifyInfo() {
 // ---------- Aktionen ----------
 const ACTIONS = {
   // Setup
-  'add-player'() { if (S.settings.players.length < 8) S.settings.players.push({ name: 'Spieler ' + (S.settings.players.length + 1), level: 'original' }); },
-  'remove-player'(el) { const i = +el.dataset.i; if (S.settings.players.length > 1) S.settings.players.splice(i, 1); },
-  'set-mode'(el) { S.settings.mode = el.dataset.v; },
+  'add-player'() {
+    const st = S.settings;
+    if (st.players.length < 8) st.players.push({ name: (st.teams ? 'Team ' : 'Spieler ') + (st.players.length + 1), members: '' });
+  },
+  'remove-player'(el) { const i = +el.dataset.i; if (S.settings.players.length > 2) S.settings.players.splice(i, 1); },
+  'set-teams'(el) {
+    const st = S.settings, teams = el.dataset.v === '1';
+    if (st.teams === teams) return;
+    st.teams = teams;
+    st.players.forEach((p, i) => {
+      if (/^(Spieler|Team) \d+$/.test(p.name)) p.name = (teams ? 'Team ' : 'Spieler ') + (i + 1);
+    });
+  },
   'set-market'(el) { S.settings.market = el.dataset.v; },
   'start'() { startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
@@ -334,7 +371,7 @@ const ACTIONS = {
     }
   },
 
-  // Spiel
+  // Musik
   'play'() { playCurrent(); },
   'pause'() { stopMusic(); },
   'open-link'() {
@@ -342,73 +379,36 @@ const ACTIONS = {
     if (t && t.id) window.open('spotify:track:' + t.id, '_blank');
   },
   'peek'() { U.peek = !U.peek; },
-  'skip'() {
-    const g = S.game, A = g.players[g.turn];
-    if (g.phase !== 'listen' || A.tokens < 1) return;
-    A.tokens--;
-    g.discard.push(g.current);
-    log(`${A.name} überspringt einen Song (−1 Token).`);
-    g.current = draw(g); g.slot = null; U.peek = false;
-    prepareTrack(g.current);
-    if (U.playing) setTimeout(playCurrent, 50);
-  },
+
+  // Startrunde
+  'login-start'() { loginStart(); },
+  'next-start'() { nextAfterStart(); },
+
+  // Zug
   'slot'(el) {
     const g = S.game, i = +el.dataset.i;
-    if (g.phase === 'listen') { g.slot = g.slot === i ? null : i; return; }
-    if (g.phase === 'challenge' && U.pending !== null) {
-      if (i === g.slot || g.challenges.some(c => c.slot === i)) { toast('Diese Lücke ist schon belegt.', 'error'); return; }
-      const P = g.players[U.pending];
-      P.tokens--;
-      g.challenges.push({ p: U.pending, slot: i });
-      log(`${P.name} legt Einspruch ein (−1 Token).`);
-      U.pending = null;
-    }
+    if (g.phase === 'place') { g.slot = i; U.settle = true; return; }
+    if (g.phase === 'tokens' && U.pending !== null) placeToken(U.pending, i);
   },
-  'place'() {
-    const g = S.game;
-    if (g.slot === null) { toast('Erst eine Lücke in der Zeitleiste anklicken.', 'error'); return; }
-    const anyChallenger = g.mode !== 'coop' && g.players.some((p, i) => i !== g.turn && p.tokens > 0);
-    g.phase = anyChallenger ? 'challenge' : 'reveal';
-    if (g.phase === 'reveal') initClaims();
-  },
-  'unplace'() { const g = S.game; if (g.phase === 'listen') g.slot = null; },
-  'challenge'(el) {
+  'login'() { loginPlace(); },
+  'token-select'(el) {
     const g = S.game, p = +el.dataset.p;
-    if (g.challenges.some(c => c.p === p)) return;
+    if (g.phase !== 'tokens' || g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
     U.pending = U.pending === p ? null : p;
   },
-  'undo-challenge'(el) {
+  'token-withdraw'(el) {
     const g = S.game, p = +el.dataset.p;
+    if (g.phase !== 'tokens') return;
+    if (U.pending !== null && U.pending !== p) {
+      toast(`Die Lücke gehört schon ${g.players[p].name} – nimm eine andere oder zieh zurück.`, 'error');
+      return;
+    }
     const idx = g.challenges.findIndex(c => c.p === p);
     if (idx >= 0) { g.challenges.splice(idx, 1); g.players[p].tokens++; }
   },
-  'reveal'() {
-    const g = S.game;
-    U.pending = null;
-    g.phase = 'reveal';
-    initClaims();
-    stopMusic();
-  },
-  'claim'(el) {
-    const g = S.game, p = +el.dataset.p, k = el.dataset.k;
-    g.claims[p] = g.claims[p] || {};
-    g.claims[p][k] = !g.claims[p][k];
-  },
-  'evaluate'() { evaluate(); },
+  'reveal-now'() { reveal(); },
   'next'() { nextTurn(); },
-  'buy'(el) {
-    const g = S.game, p = +el.dataset.p, P = g.players[p];
-    if (P.tokens < 3 || g.mode === 'coop') return;
-    const id = draw(g);
-    if (id === null) { toast('Der Stapel ist leer.', 'error'); return; }
-    P.tokens -= 3;
-    insertSorted(P.timeline, id);
-    const c = card(id);
-    log(`${P.name} kauft eine Karte für 3 Token: ${c.a} – ${c.t} (${c.y}).`);
-    toast(`${P.name} kauft: ${c.t} – ${c.a} (${c.y})`);
-    checkWinner(p);
-    if (S.screen === 'over') g.result = { lines: [`${P.name} hat die letzte Karte gekauft: ${c.a} – ${c.t} (${c.y}).`], gotCard: p, cardId: id };
-  },
+
   'quit'() {
     if (!confirm('Spiel wirklich beenden?')) return;
     stopMusic(); S.game = null; S.screen = 'setup';
@@ -417,10 +417,17 @@ const ACTIONS = {
   'to-setup'() { stopMusic(); S.game = null; S.screen = 'setup'; },
 };
 
-function initClaims() {
+function placeToken(p, slot) {
   const g = S.game;
-  const who = [g.turn, ...g.challenges.map(c => c.p)];
-  who.forEach(p => { g.claims[p] = g.claims[p] || { ta: false, yr: false }; });
+  if (Date.now() > g.timerEnd) return;
+  if (slot === g.slot) { toast('Da liegt schon die Karte.', 'error'); return; }
+  const owner = g.challenges.find(c => c.slot === slot);
+  if (owner) { toast(`Die Lücke gehört schon ${g.players[owner.p].name} – nimm eine andere oder zieh zurück.`, 'error'); return; }
+  const P = g.players[p];
+  if (P.tokens < 1) return;
+  P.tokens--;
+  g.challenges.push({ p, slot });
+  U.pending = null;
 }
 
 document.addEventListener('click', async e => {
@@ -434,13 +441,15 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('input', e => {
-  const el = e.target;
-  if (el.dataset.bind === 'pname') { S.settings.players[+el.dataset.i].name = el.value; save(); }
+  const el = e.target, b = el.dataset.bind;
+  if (b === 'pname') { S.settings.players[+el.dataset.i].name = el.value; save(); }
+  else if (b === 'pmembers') { S.settings.players[+el.dataset.i].members = el.value; save(); }
+  else if (b === 'guess-t') U.guess.t = el.value;
+  else if (b === 'guess-a') U.guess.a = el.value;
 });
 document.addEventListener('change', e => {
   const el = e.target, b = el.dataset.bind;
-  if (b === 'plevel') S.settings.players[+el.dataset.i].level = el.value;
-  else if (b === 'target') S.settings.target = +el.value;
+  if (b === 'target') S.settings.target = +el.value;
   else if (b === 'from') S.settings.from = Math.min(+el.value, S.settings.to);
   else if (b === 'to') S.settings.to = Math.max(+el.value, S.settings.from);
   else return;
@@ -448,13 +457,166 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && (U.spModal || U.peek)) { U.spModal = false; U.peek = false; render(); }
+  if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
+    const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
+    if (btn && !btn.disabled) btn.click();
+  }
 });
 
+// ---------- Drag & Drop der Karte ----------
+document.addEventListener('pointerdown', e => {
+  const src = e.target.closest('[data-drag="card"]');
+  const g = S.game;
+  if (!src || !g || g.phase !== 'place' || e.button > 0) return;
+  e.preventDefault();
+  startDrag(src, e);
+});
+
+function realCards(tl) { return [...tl.querySelectorAll('.tcard[data-idx]')]; }
+
+function startDrag(src, e) {
+  const tl = document.querySelector('.timeline[data-drop]');
+  if (!tl) return;
+  const r = src.getBoundingClientRect();
+  const ghost = src.cloneNode(true);
+  ghost.classList.add('ghost-card');
+  ghost.removeAttribute('data-drag');
+  Object.assign(ghost.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  document.body.appendChild(ghost);
+  const fromTimeline = src.classList.contains('in-tl');
+  src.classList.add(fromTimeline ? 'drag-gone' : 'drag-hidden');
+  tl.classList.add('dragging');
+  document.body.classList.add('is-dragging');
+  const ph = document.createElement('div');
+  ph.className = 'tcard placeholder';
+  U.drag = { ghost, ph, tl, src, offX: e.clientX - r.left, offY: e.clientY - r.top, idx: null, lastX: e.clientX, tilt: 0, home: r };
+  requestAnimationFrame(() => ghost.classList.add('lifted'));
+  dragMove(e);
+  document.addEventListener('pointermove', dragMove);
+  document.addEventListener('pointerup', dragEnd);
+  document.addEventListener('pointercancel', dragCancel);
+}
+
+function dropIndex(x, y, tl) {
+  const tr = tl.getBoundingClientRect();
+  if (y < tr.top - 150 || y > tr.bottom + 90 || x < tr.left - 80 || x > tr.right + 80) return null;
+  const cards = realCards(tl);
+  if (!cards.length) return 0;
+  let best = null, bd = Infinity;
+  cards.forEach((c, i) => {
+    const r = c.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const d = Math.hypot(x - cx, (y - cy) * 2.2);
+    if (d < bd) { bd = d; best = { i, cx }; }
+  });
+  return x < best.cx ? best.i : best.i + 1;
+}
+
+function movePlaceholder(idx) {
+  const { tl, ph } = U.drag;
+  const els = realCards(tl);
+  const before = els.map(el => el.getBoundingClientRect());
+  if (idx === null) ph.remove();
+  else {
+    const ref = els[idx] || null;
+    if (ref) tl.insertBefore(ph, ref);
+    else tl.appendChild(ph);
+    ph.classList.remove('grow'); void ph.offsetWidth; ph.classList.add('grow');
+  }
+  // FLIP: die anderen Karten gleiten an ihren neuen Platz
+  els.forEach((el, k) => {
+    const a = before[k], b = el.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (!dx && !dy) return;
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform .28s cubic-bezier(.2,.9,.25,1.15)';
+      el.style.transform = '';
+    });
+  });
+}
+
+function dragMove(e) {
+  const d = U.drag;
+  if (!d) return;
+  const vx = e.clientX - d.lastX;
+  d.lastX = e.clientX;
+  d.tilt = Math.max(-14, Math.min(14, d.tilt * 0.7 + vx * 0.9));
+  d.ghost.style.left = (e.clientX - d.offX) + 'px';
+  d.ghost.style.top = (e.clientY - d.offY) + 'px';
+  d.ghost.style.setProperty('--tilt', d.tilt.toFixed(1) + 'deg');
+  const idx = dropIndex(e.clientX, e.clientY, d.tl);
+  if (idx !== d.idx) { d.idx = idx; movePlaceholder(idx); }
+}
+
+function cleanupDrag() {
+  document.removeEventListener('pointermove', dragMove);
+  document.removeEventListener('pointerup', dragEnd);
+  document.removeEventListener('pointercancel', dragCancel);
+  document.body.classList.remove('is-dragging');
+  const d = U.drag;
+  U.drag = null;
+  if (d) { d.ghost.remove(); d.ph.remove(); }
+  if (U.renderPending) U.renderPending = false;
+  render();
+}
+
+function flyGhostTo(rect, done) {
+  const g = U.drag.ghost;
+  g.classList.remove('lifted');
+  g.classList.add('landing');
+  Object.assign(g.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px' });
+  g.style.setProperty('--tilt', '0deg');
+  setTimeout(done, 260);
+}
+
+function dragEnd() {
+  const d = U.drag;
+  if (!d) return;
+  const g = S.game;
+  if (d.idx === null) { dragCancel(); return; }
+  const target = d.ph.getBoundingClientRect();
+  flyGhostTo(target, () => {
+    g.slot = d.idx;
+    U.settle = true;
+    cleanupDrag();
+  });
+}
+
+function dragCancel() {
+  const d = U.drag;
+  if (!d) return;
+  flyGhostTo(d.home, () => cleanupDrag());
+}
+
+// ---------- Timer ----------
+setInterval(() => {
+  const g = S.game;
+  if (!g || S.screen !== 'game' || g.phase !== 'tokens') return;
+  const left = g.timerEnd - Date.now();
+  if (left <= 0) { reveal(); render(); return; }
+  const num = $('#timer-num'), bar = $('#timer-bar');
+  if (num) num.textContent = Math.ceil(left / 1000);
+  if (bar) bar.style.width = (left / TIMER_MS * 100) + '%';
+}, 100);
+
 // ---------- Ansichten ----------
-function tokenDots(n) {
-  let s = '';
-  for (let i = 0; i < MAX_TOKENS; i++) s += `<span class="dot ${i < n ? 'on' : ''}"></span>`;
-  return `<span class="dots" title="${n} Token">${s}</span>`;
+const initials = n => n.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
+
+function tokenBadge(n) {
+  return `<span class="tokens" title="${n} Token"><span class="coin"></span>${n}</span>`;
+}
+
+function vinylSvg(size, spin) {
+  return `<svg class="vinyl ${spin ? 'spin' : ''}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="48" fill="#141414"/>
+    <circle cx="50" cy="50" r="38" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
+    <circle cx="50" cy="50" r="30" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
+    <circle cx="50" cy="50" r="18" fill="var(--accent)"/>
+    <circle cx="50" cy="50" r="3" fill="#141414"/>
+    <path d="M24 30 A32 32 0 0 1 44 19" stroke="#555" stroke-width="2" fill="none" stroke-linecap="round"/>
+  </svg>`;
 }
 
 function header() {
@@ -467,17 +629,6 @@ function header() {
     <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
     <div class="top-right">${quit}${chip}</div>
   </header>`;
-}
-
-function vinylSvg(size, spin) {
-  return `<svg class="vinyl ${spin ? 'spin' : ''}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
-    <circle cx="50" cy="50" r="48" fill="#141414"/>
-    <circle cx="50" cy="50" r="38" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
-    <circle cx="50" cy="50" r="30" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
-    <circle cx="50" cy="50" r="18" fill="var(--accent)"/>
-    <circle cx="50" cy="50" r="3" fill="#141414"/>
-    <path d="M24 30 A32 32 0 0 1 44 19" stroke="#555" stroke-width="2" fill="none" stroke-linecap="round"/>
-  </svg>`;
 }
 
 function spPanel() {
@@ -521,24 +672,25 @@ function spPanel() {
 
 function setupView() {
   const st = S.settings;
-  const coop = st.mode === 'coop';
+  const teams = st.teams;
   const pool = poolFor(st).length;
   const years = [];
   for (let y = MIN_YEAR; y <= MAX_YEAR; y++) years.push(y);
   const yearOpts = sel => years.map(y => `<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`).join('');
+  const word = teams ? 'Team' : 'Spieler';
   const players = st.players.map((p, i) => `<div class="prow">
       <span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span>
-      <input data-bind="pname" data-i="${i}" value="${esc(p.name)}" maxlength="20" aria-label="Name Spieler ${i + 1}">
-      ${coop ? '' : `<select data-bind="plevel" data-i="${i}" aria-label="Stufe">
-        ${Object.entries(LEVELS).map(([k, l]) => `<option value="${k}" ${p.level === k ? 'selected' : ''}>${l.label}</option>`).join('')}
-      </select>`}
-      <button class="icon" data-act="remove-player" data-i="${i}" ${st.players.length <= (coop ? 1 : 2) ? 'disabled' : ''} title="Entfernen">✕</button>
+      <div class="pfields">
+        <input id="pname-${i}" data-bind="pname" data-i="${i}" value="${esc(p.name)}" maxlength="20" aria-label="Name ${word} ${i + 1}">
+        ${teams ? `<input id="pmem-${i}" class="members" data-bind="pmembers" data-i="${i}" value="${esc(p.members || '')}" maxlength="60" placeholder="Wer ist im Team? (optional)">` : ''}
+      </div>
+      <button class="icon" data-act="remove-player" data-i="${i}" ${st.players.length <= 2 ? 'disabled' : ''} title="Entfernen">✕</button>
     </div>`).join('');
 
   return `<main class="setup">
     <section class="hero">
       <h1>Hör rein. Schätz das Jahr.<br>Bau deine Zeitleiste.</h1>
-      <p>Ein Song läuft – du weißt nicht genau, von wann er ist. Leg ihn vor, hinter oder zwischen deine Karten. Wer zuerst ${st.target} Karten richtig liegen hat, gewinnt.</p>
+      <p>Ein Song läuft – zieh die Karte an die Stelle in deiner Zeitleiste, wo du ihn vermutest, und tipp Titel und Interpret. Wer zuerst ${st.target} Karten richtig liegen hat, gewinnt.</p>
     </section>
 
     <div class="setup-grid">
@@ -547,13 +699,13 @@ function setupView() {
       <section class="panel">
         <h3>Spiel einstellen</h3>
         <div class="seg">
-          <button class="${!coop ? 'sel' : ''}" data-act="set-mode" data-v="classic">Gegeneinander</button>
-          <button class="${coop ? 'sel' : ''}" data-act="set-mode" data-v="coop">Zusammen (Koop)</button>
+          <button class="${!teams ? 'sel' : ''}" data-act="set-teams" data-v="0">Jeder für sich</button>
+          <button class="${teams ? 'sel' : ''}" data-act="set-teams" data-v="1">Teams</button>
         </div>
-        <label class="lbl">${coop ? 'Mitspieler (als Team)' : `Spieler (${st.players.length}/8)`}</label>
+        <label class="lbl">${teams ? 'Teams' : 'Spieler'} (${st.players.length}/8)</label>
         <div class="plist">${players}</div>
-        <button class="ghost small" data-act="add-player" ${st.players.length >= 8 ? 'disabled' : ''}>+ Spieler hinzufügen</button>
-        ${coop ? '' : `<p class="muted small">Stufen: <b>Original</b> – nur die Position zählt · <b>Profi</b> – plus Interpret &amp; Titel (5 Token, keine neuen) · <b>Experte</b> – plus exaktes Jahr (3 Token, keine neuen). Man kann die Stufen mischen.</p>`}
+        <button class="ghost small" data-act="add-player" ${st.players.length >= 8 ? 'disabled' : ''}>+ ${word} hinzufügen</button>
+        ${teams ? '<p class="muted small">Jedes Team spielt wie ein Spieler: gemeinsame Zeitleiste, gemeinsame Token.</p>' : ''}
 
         <div class="opts">
           <label class="lbl">Karten zum Sieg
@@ -582,15 +734,13 @@ function setupView() {
 
 function rulesHtml() {
   return `<div class="rules-body">
-    <p><b>Ziel:</b> Als Erste:r die eingestellte Zahl an Karten (Standard 10) in der eigenen Zeitleiste haben – in richtiger zeitlicher Reihenfolge. Das genaue Jahr muss man nicht kennen, nur ob der Song älter oder neuer ist als die anderen.</p>
-    <p><b>Start:</b> Jede:r bekommt eine offene Startkarte und 2 Token. Wer die älteste Startkarte hat, fängt an. Eine Person ist DJ und drückt auf „Abspielen“ – das Handy/die Box mit Spotify am besten umgedreht hinlegen, damit niemand den Titel sieht.</p>
-    <p><b>Dein Zug:</b> Song hören, dann die Lücke in deiner Zeitleiste anklicken, wo er hingehört. Gleiches Jahr wie eine liegende Karte? Dann darf er direkt davor oder dahinter. Danach aufdecken – liegt die Karte richtig, bleibt sie liegen, sonst fliegt sie raus.</p>
-    <p><b>Token:</b> Nennst du Interpret <i>und</i> Titel richtig, gibt's 1 Token (max. 5) – egal ob die Position stimmt.
-      <br>· <b>Überspringen</b> (1 Token): neuer Song.
-      <br>· <b>Einspruch!</b> (1 Token): Glaubst du, jemand anderes liegt falsch, leg deinen Token in <i>seine</i> Zeitleiste an die richtige Stelle. Hast du recht und er nicht, bekommst du die Karte. Der Token ist so oder so weg. Mehrere dürfen einspruchen, aber nie auf dieselbe Lücke.
-      <br>· <b>Karte kaufen</b> (3 Token, jederzeit): eine Karte ziehen und direkt richtig einsortieren.</p>
-    <p><b>Profi/Experte:</b> Karte zählt (auch beim Klauen) nur, wenn zusätzlich Interpret + Titel (Profi) bzw. Interpret + Titel + exaktes Jahr (Experte) genannt wurden. Profis starten mit 5, Experten mit 3 Token und verdienen keine neuen.</p>
-    <p><b>Koop:</b> Alle bauen gemeinsam eine Zeitleiste. Ihr habt 5 Token, jeder Fehler kostet einen. Schafft ihr die Zielzahl, bevor die Token weg sind?</p>
+    <p><b>Ziel:</b> Als Erste:r die eingestellte Zahl an Karten (Standard 10) in der eigenen Zeitleiste haben – die Startkarte zählt mit. Das genaue Jahr muss man nicht kennen, nur ob ein Song älter oder neuer ist als die anderen.</p>
+    <p><b>Start:</b> Die Reihenfolge wird ausgelost, dann geht es im Uhrzeigersinn. Alle starten mit 1 Token und einer verdeckten Startkarte. Reihum wird jede Startkarte abgespielt – wer Titel und Interpret richtig eintippt, bekommt +1 Token. Dann wird sie aufgedeckt und ist der Anfang der Zeitleiste.</p>
+    <p><b>Dein Zug:</b> Song hören, Karte in die Zeitleiste ziehen, Titel und Interpret eintippen und alles zusammen einloggen. Titel und Interpret richtig (bei mehreren Artists reicht einer) = +1 Token – egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen.</p>
+    <p><b>Token legen:</b> Nach dem Einloggen haben die anderen 10 Sekunden, um einen Token in deine Zeitleiste zu legen – dorthin, wo der Song ihrer Meinung nach wirklich hingehört. Wer zuerst auf einer Lücke liegt, hat sie; die anderen müssen eine andere Lücke nehmen oder ihren Token zurückziehen.</p>
+    <p><b>Aufdecken:</b> Liegst du richtig, behältst du die Karte. Liegst du falsch und ein Token liegt richtig, bekommt dessen Besitzer die Karte. Sonst fliegt sie raus. Gelegte Token sind danach immer weg – egal ob richtig oder falsch. Token kann man nur dafür einsetzen.</p>
+    <p><b>Gleiches Jahr</b> wie eine liegende Karte? Dann darf die Karte direkt davor oder dahinter.</p>
+    <p><b>Teams:</b> Jedes Team spielt wie ein Spieler – gemeinsame Zeitleiste, gemeinsame Token.</p>
   </div>`;
 }
 
@@ -602,130 +752,167 @@ function trackStatus(g) {
   return `<span class="tstat ok">Song bereit</span>`;
 }
 
-function timelineHtml(g, pIdx, interactive) {
-  const P = g.players[pIdx];
-  const tl = P.timeline;
-  const isActive = pIdx === g.turn;
-  const phase = g.phase;
-  const showMystery = isActive && g.slot !== null && (phase === 'challenge' || phase === 'reveal' || (phase === 'listen'));
-  let html = '';
-  for (let i = 0; i <= tl.length; i++) {
-    const ch = isActive ? g.challenges.find(c => c.slot === i) : null;
-    const mine = isActive && g.slot === i;
-    const canClick = interactive && (
-      (phase === 'listen') ||
-      (phase === 'challenge' && U.pending !== null && !mine && !ch)
-    );
-    if (mine && showMystery) {
-      const revealed = phase === 'reveal' || phase === 'result';
-      html += `<button class="slot mine ${phase === 'listen' ? 'pick' : ''}" ${phase === 'listen' ? `data-act="slot" data-i="${i}"` : 'disabled'} style="--pc:${P.color}">
-        <div class="tcard mystery ${revealed ? '' : 'q'}">${revealed ? cardInner(card(g.current)) : '<span class="qm">?</span><span class="tiny">hier abgelegt</span>'}</div>
-      </button>`;
-    } else if (ch) {
-      const C = g.players[ch.p];
-      html += `<button class="slot chal" disabled style="--pc:${C.color}"><span class="chip-token" style="background:${C.color}">${esc(initials(C.name))}</span></button>`;
-    } else {
-      html += `<button class="slot gap ${canClick ? 'can' : ''}" ${canClick ? `data-act="slot" data-i="${i}"` : 'disabled'} aria-label="Lücke ${i + 1}"><span>+</span></button>`;
-    }
-    if (i < tl.length) html += `<div class="tcard" style="--pc:${P.color}">${cardInner(card(tl[i]))}</div>`;
-  }
-  return `<div class="timeline">${html}</div>`;
-}
-
 function cardInner(c) {
   return `<span class="cy">${c.y}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>`;
 }
-
-const initials = n => n.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
+const mysteryInner = (txt = '') => `<span class="qm">?</span>${txt ? `<span class="tiny">${txt}</span>` : ''}`;
 
 function scoreboard(g) {
-  if (g.mode === 'coop') {
-    const P = g.players[0];
-    return `<div class="scores"><div class="score active" style="--pc:${P.color}">
-      <div class="sname">Team</div>
-      <div class="sbar"><span style="width:${Math.min(100, P.timeline.length / g.target * 100)}%"></span></div>
-      <div class="smeta">${P.timeline.length}/${g.target} Karten · ${tokenDots(P.tokens)}</div>
-    </div></div>`;
-  }
   return `<div class="scores">${g.players.map((P, i) => `<div class="score ${i === g.turn ? 'active' : ''}" style="--pc:${P.color}">
-      <div class="sname"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)} ${P.level !== 'original' ? `<span class="badge">${LEVELS[P.level].label}</span>` : ''}</div>
+      <div class="sname"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)}</div>
+      ${P.members ? `<div class="smembers">${esc(P.members)}</div>` : ''}
       <div class="sbar"><span style="width:${Math.min(100, P.timeline.length / g.target * 100)}%"></span></div>
-      <div class="smeta">${P.timeline.length}/${g.target} · ${tokenDots(P.tokens)}
-        ${P.tokens >= 3 ? `<button class="buy" data-act="buy" data-p="${i}" title="3 Token gegen eine Karte tauschen">Karte kaufen</button>` : ''}</div>
+      <div class="smeta">${P.timeline.length}/${g.target} Karten ${tokenBadge(P.tokens)}</div>
     </div>`).join('')}</div>`;
 }
 
 function djDeck(g) {
   const A = g.players[g.turn];
-  const listening = g.phase === 'listen' || g.phase === 'challenge';
+  const canPlay = g.phase === 'start' || g.phase === 'place' || g.phase === 'tokens';
   const t = U.track[g.current];
   const canLink = t && t.id;
+  const title = g.phase === 'start' || g.phase === 'start-result'
+    ? `Startrunde ${g.startDone + 1}/${g.players.length}: Startkarte von ${esc(A.name)}`
+    : `${esc(A.name)} ist dran`;
   return `<div class="deck">
     <div class="deck-vinyl">${vinylSvg(96, U.playing)}</div>
     <div class="deck-body">
-      <div class="who">${g.mode === 'coop' ? 'Ihr seid dran' : `<span class="pdot" style="background:${A.color}"></span>${esc(A.name)} ist dran`}</div>
+      <div class="who"><span class="pdot" style="background:${A.color}"></span>${title}</div>
       <div class="deck-btns">
         ${U.playing
           ? `<button class="primary" data-act="pause">❚❚ Pause</button>`
-          : `<button class="primary" data-act="play" ${listening ? '' : 'disabled'}>▶ Song abspielen</button>`}
+          : `<button class="primary" data-act="play" ${canPlay ? '' : 'disabled'}>▶ Song abspielen</button>`}
         ${U.fallback && canLink ? `<button data-act="open-link" title="Öffnet den Song in der Spotify-App – dort steht der Titel, also nur der DJ schaut hin">In Spotify öffnen</button>` : ''}
-        ${g.phase === 'listen' ? `<button class="ghost" data-act="skip" ${A.tokens < 1 ? 'disabled' : ''} title="Kostet 1 Token">Überspringen (1 Token)</button>` : ''}
         <button class="ghost" data-act="peek" title="Zeigt Interpret und Titel – nur für den DJ">Song-Info für DJ</button>
       </div>
-      <div class="deck-meta">${trackStatus(g)} · Runde ${g.round} · ${g.deck.length} Karten im Stapel</div>
+      <div class="deck-meta">${trackStatus(g)} · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${g.deck.length} Karten im Stapel</div>
     </div>
+  </div>`;
+}
+
+function guessInputs(btnAct, btnLabel, disabled) {
+  return `<div class="guess">
+    <label><span>Titel</span><input id="guess-t" data-bind="guess-t" value="${esc(U.guess.t)}" placeholder="Songtitel" autocomplete="off" spellcheck="false"></label>
+    <label><span>Interpret</span><input id="guess-a" data-bind="guess-a" value="${esc(U.guess.a)}" placeholder="Artist (bei Features reicht einer)" autocomplete="off" spellcheck="false"></label>
+    <button class="primary login" data-act="${btnAct}" ${disabled ? 'disabled' : ''}>${btnLabel}</button>
+  </div>`;
+}
+
+function guessReview(g) {
+  const c = card(g.result.cardId);
+  const mark = ok => `<span class="mark ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'}</span>`;
+  const shown = v => v ? `„${esc(v)}“` : '<i>leer</i>';
+  return `<div class="review">
+    <div>${mark(g.check.title)} Titel: ${shown(g.guess.t)} ${g.check.title ? '' : `<span class="muted">→ ${esc(c.t)}</span>`}</div>
+    <div>${mark(g.check.artist)} Interpret: ${shown(g.guess.a)} ${g.check.artist ? '' : `<span class="muted">→ ${esc(c.a)}</span>`}</div>
+  </div>`;
+}
+
+// Zeitleiste der Person am Zug
+function boardTimeline(g) {
+  const P = g.players[g.turn];
+  const phase = g.phase;
+
+  if (phase === 'start' || phase === 'start-result') {
+    const revealed = phase === 'start-result';
+    return `<div class="timeline">
+      <div class="tcard ${revealed ? 'flip-in' : 'mystery q'}" style="--pc:${P.color}">${revealed ? cardInner(card(g.current)) : mysteryInner('Startkarte')}</div>
+    </div>`;
+  }
+
+  if (phase === 'result') {
+    const r = g.result;
+    let html = '';
+    for (let i = 0; i <= r.snap.length; i++) {
+      const ch = r.challenges.find(c => c.slot === i);
+      if (i === r.slot) {
+        html += `<div class="tcard flip-in placed ${r.activeOk ? 'ok' : 'bad'}" style="--pc:${P.color}">${cardInner(card(r.cardId))}<span class="verdict">${r.activeOk ? '✓' : '✗'}</span></div>`;
+      } else if (ch) {
+        const C = g.players[ch.p];
+        const win = r.thief === ch.p;
+        html += `<div class="slot chal ${win ? 'win' : 'lose'}" style="--pc:${C.color}"><span class="chip-token" style="background:${C.color}">${esc(initials(C.name))}</span>${win ? '<span class="tiny">✓</span>' : ''}</div>`;
+      } else if (!r.activeOk && r.thief === null && i === r.correctSlot) {
+        html += `<div class="slot hint-here" title="Hier wäre es richtig gewesen"><span>hier</span></div>`;
+      } else {
+        html += `<div class="slot gap"></div>`;
+      }
+      if (i < r.snap.length) html += `<div class="tcard" style="--pc:${P.color}">${cardInner(card(r.snap[i]))}</div>`;
+    }
+    return `<div class="timeline">${html}</div>`;
+  }
+
+  const tl = P.timeline;
+  const place = phase === 'place';
+  let html = '';
+  for (let i = 0; i <= tl.length; i++) {
+    const ch = phase === 'tokens' ? g.challenges.find(c => c.slot === i) : null;
+    if (g.slot === i) {
+      html += place
+        ? `<div class="tcard mystery q in-tl draggable ${U.settle ? 'settle' : ''}" data-drag="card" style="--pc:${P.color}">${mysteryInner('ziehen zum Verschieben')}</div>`
+        : `<div class="tcard mystery q locked" style="--pc:${P.color}">${mysteryInner('eingeloggt')}</div>`;
+    } else if (ch) {
+      const C = g.players[ch.p];
+      html += `<button class="slot chal" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: Token zurückziehen"><span class="chip-token drop-in" style="background:${C.color}">${esc(initials(C.name))}</span></button>`;
+    } else {
+      const can = place || (phase === 'tokens' && U.pending !== null);
+      html += `<button class="slot gap ${can ? 'can' : ''}" ${can ? `data-act="slot" data-i="${i}"` : 'disabled'} aria-label="Lücke ${i + 1}"><span>+</span></button>`;
+    }
+    if (i < tl.length) html += `<div class="tcard" data-idx="${i}" style="--pc:${P.color}">${cardInner(card(tl[i]))}</div>`;
+  }
+  return `<div class="timeline" ${place ? 'data-drop' : ''}>${html}</div>`;
+}
+
+function handArea(g) {
+  if (g.phase !== 'place' || g.slot !== null) return '';
+  return `<div class="hand">
+    <div class="tcard mystery q draggable hand-card" data-drag="card" style="--pc:${g.players[g.turn].color}">${mysteryInner('zieh mich')}</div>
+    <p class="muted">Zieh die Karte in deine Zeitleiste – oder tipp auf eine Lücke <b>+</b>.</p>
   </div>`;
 }
 
 function phasePanel(g) {
   const A = g.players[g.turn];
-  if (g.phase === 'listen') {
+  if (g.phase === 'start') {
     return `<div class="phase">
-      <p><b>${g.mode === 'coop' ? 'Gemeinsam' : esc(A.name)}:</b> Song anhören und die Lücke anklicken, in die er gehört.${g.mode === 'coop' ? '' : ' Interpret und Titel laut sagen bringt einen Token.'}</p>
-      <button class="primary" data-act="place" ${g.slot === null ? 'disabled' : ''}>Hier ablegen</button>
+      <p><b>${esc(A.name)}:</b> Deine Startkarte läuft. Erkennst du sie? Titel und Interpret richtig = +1 Token. Leer lassen geht auch.</p>
+      ${guessInputs('login-start', 'Einloggen &amp; aufdecken', false)}
     </div>`;
   }
-  if (g.phase === 'challenge') {
+  if (g.phase === 'start-result') {
+    return `<div class="phase result ${g.check.ok ? 'good' : 'bad'}">
+      <div class="big-card small flip-in">${cardInner(card(g.result.cardId))}</div>
+      <div>${guessReview(g)}${g.result.lines.map(l => `<p><b>${esc(l)}</b></p>`).join('')}</div>
+      <button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Nächste Startkarte' : 'Los geht\'s'}</button>
+    </div>`;
+  }
+  if (g.phase === 'place') {
+    return `<div class="phase">
+      <p><b>${esc(A.name)}:</b> Karte einordnen, Titel und Interpret eintippen, dann alles zusammen einloggen. Danach haben die anderen 10 Sekunden für ihre Token.</p>
+      ${guessInputs('login', 'Einloggen', g.slot === null)}
+    </div>`;
+  }
+  if (g.phase === 'tokens') {
+    const left = Math.max(0, g.timerEnd - Date.now());
     const others = g.players.map((P, i) => ({ P, i })).filter(x => x.i !== g.turn);
     const btns = others.map(({ P, i }) => {
-      const done = g.challenges.find(c => c.p === i);
-      if (done) return `<button class="chal-btn done" data-act="undo-challenge" data-p="${i}" style="--pc:${P.color}">${esc(P.name)} ✓ <span class="tiny">zurücknehmen</span></button>`;
-      return `<button class="chal-btn ${U.pending === i ? 'sel' : ''}" data-act="challenge" data-p="${i}" style="--pc:${P.color}" ${P.tokens < 1 ? 'disabled' : ''}>${esc(P.name)}: Einspruch!</button>`;
+      const placed = g.challenges.find(c => c.p === i);
+      if (placed) return `<button class="tok-btn done" data-act="token-withdraw" data-p="${i}" style="--pc:${P.color}">${esc(P.name)} liegt ✓ <span class="tiny">zurückziehen</span></button>`;
+      return `<button class="tok-btn ${U.pending === i ? 'sel' : ''}" data-act="token-select" data-p="${i}" style="--pc:${P.color}" ${P.tokens < 1 ? 'disabled' : ''}>${esc(P.name)} ${tokenBadge(P.tokens)}</button>`;
     }).join('');
-    return `<div class="phase">
-      <p><b>Einspruch-Runde:</b> Glaubt jemand, dass ${esc(A.name)} falsch liegt? Für 1 Token den Einspruch drücken und dann die Lücke wählen, wo der Song wirklich hingehört.</p>
-      ${U.pending !== null ? `<p class="hint">${esc(g.players[U.pending].name)}: Klick jetzt auf eine freie Lücke in ${esc(A.name)}s Zeitleiste.</p>` : ''}
-      <div class="chal-row">${btns}</div>
-      <button class="primary" data-act="reveal">Aufdecken</button>
-    </div>`;
-  }
-  if (g.phase === 'reveal') {
-    const c = card(g.current);
-    const who = g.mode === 'coop' ? [] : [g.turn, ...g.challenges.map(x => x.p)];
-    const claimRows = who.map(p => {
-      const P = g.players[p], cl = g.claims[p] || {};
-      const isActive = p === g.turn;
-      if (!isActive && P.level === 'original') return '';
-      if (isActive && P.level === 'original') {
-        return `<label class="claim"><input type="checkbox" data-act="claim" data-p="${p}" data-k="ta" ${cl.ta ? 'checked' : ''}><span>${esc(P.name)} hat Interpret <i>und</i> Titel richtig genannt (+1 Token)</span></label>`;
-      }
-      return `<div class="claim-group"><b>${esc(P.name)} (${LEVELS[P.level].label})</b>
-        <label class="claim"><input type="checkbox" data-act="claim" data-p="${p}" data-k="ta" ${cl.ta ? 'checked' : ''}><span>Interpret und Titel genannt</span></label>
-        ${P.level === 'experte' ? `<label class="claim"><input type="checkbox" data-act="claim" data-p="${p}" data-k="yr" ${cl.yr ? 'checked' : ''}><span>exaktes Jahr genannt</span></label>` : ''}
-      </div>`;
-    }).join('');
-    return `<div class="phase reveal">
-      <div class="big-card">${cardInner(c)}</div>
-      ${claimRows ? `<div class="claims">${claimRows}</div>` : ''}
-      <button class="primary" data-act="evaluate">Auswerten</button>
+    return `<div class="phase tokens-phase">
+      <div class="timer"><span id="timer-num">${Math.ceil(left / 1000)}</span><div class="timer-track"><div id="timer-bar" style="width:${left / TIMER_MS * 100}%"></div></div></div>
+      <p><b>Token legen!</b> Glaubt jemand, dass ${esc(A.name)} falsch liegt? Namen antippen, dann die Lücke, wo der Song wirklich hingehört. Wer zuerst liegt, hat die Lücke.</p>
+      ${U.pending !== null ? `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>` : ''}
+      <div class="tok-row">${btns}</div>
+      <button class="ghost" data-act="reveal-now">Alle fertig – aufdecken</button>
     </div>`;
   }
   if (g.phase === 'result') {
     const r = g.result;
-    const good = r.gotCard !== null && r.gotCard !== undefined;
+    const good = r.gotCard !== null;
     return `<div class="phase result ${good ? 'good' : 'bad'}">
-      <div class="big-card small">${cardInner(card(r.cardId))}</div>
-      <div>${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div>
+      <div class="big-card small flip-in">${cardInner(card(r.cardId))}</div>
+      <div>${guessReview(g)}${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div>
       <button class="primary" data-act="next">Weiter</button>
     </div>`;
   }
@@ -735,19 +922,20 @@ function phasePanel(g) {
 function gameView() {
   const g = S.game;
   const A = g.players[g.turn];
-  const others = g.mode === 'coop' ? '' : g.players.map((P, i) => i === g.turn ? '' : `<div class="mini" style="--pc:${P.color}">
-      <div class="mini-name"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)}</div>
-      <div class="mini-years">${P.timeline.map(id => `<span>${year(id)}</span>`).join('')}</div>
+  const others = g.players.map((P, i) => i === g.turn ? '' : `<div class="mini" style="--pc:${P.color}">
+      <div class="mini-name"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)} ${tokenBadge(P.tokens)}</div>
+      <div class="mini-years">${P.timeline.length ? P.timeline.map(id => `<span>${year(id)}</span>`).join('') : '<span class="muted">Startkarte noch verdeckt</span>'}</div>
     </div>`).join('');
   return `<main class="game">
     ${scoreboard(g)}
     ${djDeck(g)}
     <section class="board" style="--pc:${A.color}">
-      <div class="board-title">${g.mode === 'coop' ? 'Eure Zeitleiste' : `Zeitleiste von ${esc(A.name)}`}<span class="muted small"> · ältere Songs links, neuere rechts</span></div>
-      ${timelineHtml(g, g.turn, g.phase === 'listen' || g.phase === 'challenge')}
+      <div class="board-title">Zeitleiste von ${esc(A.name)}<span class="muted small"> · ältere Songs links, neuere rechts</span></div>
+      ${handArea(g)}
+      ${boardTimeline(g)}
     </section>
     ${phasePanel(g)}
-    ${others ? `<section class="others"><div class="board-title small">Die anderen</div>${others}</section>` : ''}
+    <section class="others"><div class="board-title small">Die anderen</div>${others}</section>
     <details class="log"><summary>Spielverlauf</summary>${g.log.map(l => `<p>${esc(l)}</p>`).join('')}</details>
   </main>`;
 }
@@ -755,25 +943,18 @@ function gameView() {
 function overView() {
   const g = S.game;
   if (!g) { S.screen = 'setup'; return setupView(); }
-  let title, sub;
-  if (g.mode === 'coop') {
-    title = g.lost ? 'Knapp daneben!' : 'Gewonnen!';
-    sub = g.lost ? `Ihr hattet ${g.players[0].timeline.length} von ${g.target} Karten.` : `Ihr habt ${g.target} Karten zusammen richtig gelegt.`;
-  } else if (g.winner !== null && g.winner !== undefined) {
-    title = `${g.players[g.winner].name} gewinnt!`;
-    sub = `${g.target} Karten in der richtigen Reihenfolge – Respekt.`;
-  } else {
-    title = 'Spiel vorbei'; sub = 'Der Stapel ist leer.';
-  }
+  const has = g.winner !== null && g.winner !== undefined;
+  const title = has ? `${g.players[g.winner].name} gewinnt!` : 'Spiel vorbei';
+  const sub = has ? `${g.target} Karten in der richtigen Reihenfolge – Respekt.` : 'Der Stapel ist leer.';
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
   const lastResult = g.result ? `<div class="phase result good">${g.result.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div>` : '';
   return `<main class="over">
     <div class="over-head">${vinylSvg(120, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
     ${lastResult}
     <section class="panel">
-      ${ranking.map(({ P, i }, r) => `<div class="rank" style="--pc:${P.color}">
-        <div class="rank-head"><span class="rank-n">${r + 1}.</span><span class="pdot" style="background:${P.color}"></span><b>${esc(g.mode === 'coop' ? 'Team' : P.name)}</b><span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
-        <div class="mini-cards">${P.timeline.map(id => { const c = card(id); return `<div class="tcard sm" style="--pc:${P.color}">${cardInner(c)}</div>`; }).join('')}</div>
+      ${ranking.map(({ P }, r) => `<div class="rank" style="--pc:${P.color}">
+        <div class="rank-head"><span class="rank-n">${r + 1}.</span><span class="pdot" style="background:${P.color}"></span><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">(${esc(P.members)})</span>` : ''}<span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
+        <div class="mini-cards">${P.timeline.map(id => `<div class="tcard sm" style="--pc:${P.color}">${cardInner(card(id))}</div>`).join('')}</div>
       </div>`).join('')}
     </section>
     <div class="row center"><button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button></div>
@@ -799,15 +980,21 @@ function modals() {
 
 function render() {
   save();
+  if (U.drag) { U.renderPending = true; return; }
   let view;
   if (S.screen === 'game' && S.game) view = gameView();
   else if (S.screen === 'over' && S.game) view = overView();
   else { S.screen = 'setup'; view = setupView(); }
-  // Fokus im Namensfeld nicht verlieren
-  const focused = document.activeElement;
-  const fKey = focused && focused.dataset && focused.dataset.bind === 'pname' ? focused.dataset.i : null;
+  // Fokus und Cursor im gerade benutzten Eingabefeld behalten
+  const f = document.activeElement;
+  const fid = f && f.id && f.tagName === 'INPUT' ? f.id : null;
+  const sel = fid ? [f.selectionStart, f.selectionEnd] : null;
   $('#app').innerHTML = header() + view + modals();
-  if (fKey !== null) { const el = document.querySelector(`[data-bind="pname"][data-i="${fKey}"]`); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+  if (fid) {
+    const el = document.getElementById(fid);
+    if (el) { el.focus(); try { el.setSelectionRange(sel[0], sel[1]); } catch { /* egal */ } }
+  }
+  U.settle = false;
 }
 
 // ---------- Start ----------
@@ -816,7 +1003,6 @@ function render() {
   try {
     const err = await SP.handleRedirect();
     if (err) toast(err, 'error');
-    else if (SP.isLoggedIn() && !new URLSearchParams(location.search).has('code')) { /* schon eingeloggt */ }
   } catch (e) { toast('Spotify-Login fehlgeschlagen: ' + e.message, 'error'); }
   if (SP.isLoggedIn()) {
     loadSpotifyInfo();

@@ -1,6 +1,6 @@
 # Jahrgang – das Musik-Zeitstrahl-Spiel
 
-Song läuft über Spotify, du legst ihn in deine Zeitleiste – vor, hinter oder zwischen deine Karten. Wer zuerst 10 Karten richtig liegen hat, gewinnt. 2–8 Spieler oder Koop, ~520 Chart-Hits aus Deutschland und den USA (1976–2025).
+Song läuft über Spotify, du ziehst die Karte in deine Zeitleiste und tippst Titel und Interpret. Wer zuerst 10 Karten richtig liegen hat, gewinnt. 2–8 Spieler oder Teams, ~520 Chart-Hits aus Deutschland und den USA (1976–2025).
 
 ## Starten
 
@@ -31,19 +31,19 @@ Spotify erlaubt Fernsteuerung nur über eine eigene App-ID. Die legst du einmal 
 - Findet Spotify einen Song nicht, wird er automatisch und kostenlos durch einen neuen ersetzt.
 - **Ohne Premium / ohne Spotify:** „Song-Info für DJ“ zeigt dem DJ Titel und Interpret – der sucht ihn dann selbst auf irgendeinem Dienst. Klappt das Fernsteuern nicht, erscheint außerdem „In Spotify öffnen“ (zeigt den Titel auf dem Handy, also nur der DJ schaut).
 
-## Regeln (kurz)
+## Regeln
 
-- Jede:r startet mit 1 offenen Karte und 2 Token. Älteste Startkarte beginnt.
-- Song hören → Lücke in der eigenen Zeitleiste anklicken → „Hier ablegen“.
-- **Interpret + Titel** richtig gesagt = +1 Token (max. 5), auch wenn die Position falsch ist.
-- **Überspringen:** 1 Token.
-- **Einspruch!:** 1 Token. Andere legen ihren Token in *deine* Zeitleiste dorthin, wo der Song ihrer Meinung nach hingehört. Liegst du falsch und sie richtig, kriegen sie die Karte. Token ist so oder so weg.
-- **Karte kaufen:** 3 Token, jederzeit – Karte wird direkt richtig einsortiert.
+- 2–8 Spieler oder Teams (Team = gemeinsame Zeitleiste und Token). Reihenfolge wird ausgelost, dann im Uhrzeigersinn.
+- Alle starten mit **1 Token** und einer **verdeckten Startkarte**. Reihum wird jede Startkarte abgespielt – Titel und Interpret richtig eintippen = +1 Token. Dann wird sie aufgedeckt.
+- **Dein Zug:** Song hören → Karte per Drag & Drop in deine Zeitleiste ziehen (oder auf eine Lücke **+** tippen) → Titel und Interpret eintippen → **Einloggen**.
+- Titel und Interpret richtig = +1 Token, egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen. Kein Token-Limit.
+- Nach dem Einloggen haben die anderen **10 Sekunden**: Namen antippen, dann die Lücke, wo der Song ihrer Meinung nach hingehört. Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück.
+- **Aufdecken:** Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst fliegt sie raus. Gelegte Token sind immer weg.
+- Token kann man nur zum Legen benutzen (kein Überspringen, kein Kaufen).
 - Gleiches Jahr wie eine liegende Karte? Darf davor oder dahinter.
-- **Profi:** zusätzlich Interpret + Titel nötig (5 Token, keine neuen). **Experte:** zusätzlich exaktes Jahr (3 Token, keine neuen). Stufen sind pro Spieler mischbar.
-- **Koop:** eine gemeinsame Zeitleiste, 5 Token, jeder Fehler kostet einen.
+- Wer zuerst **10 Karten** hat (Startkarte zählt mit), gewinnt.
 
-Ob jemand Interpret/Titel/Jahr richtig gesagt hat, hakt ihr nach dem Aufdecken selbst ab – wie am Tisch.
+**Wann zählt die Antwort?** Titel muss stimmen; beim Interpret reicht bei Features einer (beide gehen auch). Groß/klein, Akzente, Satzzeichen, „The“ und Zusätze in Klammern sind egal, kleine Tippfehler gehen durch (1 Buchstabe bei kurzen, 2 bei langen Namen).
 
 ## Songs anpassen
 
@@ -62,6 +62,7 @@ Die Jahre stammen aus meinem Wissen, nicht aus einer Datenbank – wenn dir ein 
 |---|---|
 | `index.html` | Seite |
 | `app.js` | Spiellogik und Oberfläche |
+| `match.js` | Prüft getippte Titel und Interpreten |
 | `spotify.js` | Spotify-Login, Songsuche, Fernsteuerung |
 | `songs.js` | Songliste |
 | `style.css` | Design |
