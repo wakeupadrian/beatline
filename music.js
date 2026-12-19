@@ -18,7 +18,7 @@ window.MUSIC = (() => {
   async function search(term, country) {
     const url = 'https://itunes.apple.com/search?' + new URLSearchParams({ term, entity: 'song', limit: '25', country, media: 'music' });
     const r = await fetch(url);
-    if (!r.ok) throw new Error('Apple-Suche antwortet nicht (' + r.status + ')');
+    if (!r.ok) throw new Error('Apple search is not responding (' + r.status + ')');
     return (await r.json()).results || [];
   }
 

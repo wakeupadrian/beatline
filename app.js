@@ -5,6 +5,13 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const card = id => { const s = SONGS[id]; return { id, y: s[0], a: s[1], t: s[2], m: s[3] }; };
 const year = id => SONGS[id][0];
+// Schwierigkeit „Month/Year“: Songs haben als 5. Feld den Veröffentlichungsmonat (0 = unbekannt)
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthOf = id => SONGS[id][4] || 0;
+const byMonth = () => !!(S.game && S.game.months);
+// Sortierwert: im Monatsmodus Jahr + Monat, sonst nur das Jahr
+const when = id => (byMonth() ? year(id) * 12 + Math.max(monthOf(id), 1) - 1 : year(id));
+const dateLabel = id => (byMonth() && monthOf(id) ? `${MONTHS[monthOf(id) - 1]} ${year(id)}` : String(year(id)));
 
 const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
 const TIMER_MS = 10_000;
@@ -15,10 +22,10 @@ const STORE = 'jg.state.v2';
 // ---------- Zustand ----------
 function freshState() {
   return {
-    screen: 'setup',
+    screen: 'home',
     settings: {
       teams: false, target: 10, market: 'ALL', from: MIN_YEAR, to: MAX_YEAR,
-      players: [{ name: 'Spieler 1', members: '' }, { name: 'Spieler 2', members: '' }],
+      players: [],
     },
     game: null,
   };
@@ -35,8 +42,12 @@ const U = {
   track: {},            // cardId -> 'loading' | {url} | null
   playing: false,
   autoKey: null,        // welcher Song zuletzt automatisch gestartet wurde
-  netName: localStorage.getItem('jg.name') || '',
   netCode: '',
+  joinCode: null,       // über Einladungslink gekommen: nur Profil + „Join room“
+  modal: null,          // { kind: 'seat', i } | { kind: 'room' }
+  draft: null,          // Profil, das gerade im Fenster bearbeitet wird
+  picker: null,         // Profilbild-Auswahl offen: { for: 'me' | 'draft' }
+  avQuery: '',
   netReady: false,      // Gast: erster Stand vom Host angekommen
   notice: null,         // Host: Fehlermeldung für einen Gast
   seenNotice: undefined,
@@ -73,6 +84,7 @@ function poolFor(st) {
     if (s[0] < st.from || s[0] > st.to) return;
     if (st.market === 'DE' && s[3] === 'US') return;
     if (st.market === 'US' && s[3] === 'DE') return;
+    if (st.difficulty === 'month' && !s[4]) return;
     ids.push(i);
   });
   return ids;
@@ -86,13 +98,13 @@ function draw(g) {
 
 function slotValid(timeline, slot, y) {
   const prev = timeline[slot - 1], next = timeline[slot];
-  return (prev === undefined || year(prev) <= y) && (next === undefined || y <= year(next));
+  return (prev === undefined || when(prev) <= y) && (next === undefined || y <= when(next));
 }
 
 function insertSorted(timeline, id) {
-  const y = year(id);
+  const y = when(id);
   let i = 0;
-  while (i < timeline.length && year(timeline[i]) <= y) i++;
+  while (i < timeline.length && when(timeline[i]) <= y) i++;
   timeline.splice(i, 0, id);
 }
 
@@ -120,18 +132,19 @@ function controls(p, from = NET.cid) {
 function startGame() {
   const st = S.settings;
   const n = st.players.length;
-  if (n < 2) { toast(NET.role === 'host' ? 'Warte, bis mindestens ein Freund beigetreten ist.' : 'Mindestens 2 ' + (st.teams ? 'Teams' : 'Spieler') + '.', 'error'); return; }
+  if (n < 2) { toast(NET.role === 'host' ? 'Wait until at least one friend has joined.' : 'You need at least 2 ' + (st.teams ? 'teams' : 'players') + '.', 'error'); return; }
   const pool = shuffle(poolFor(st));
-  if (pool.length < n * (st.target + 4)) { toast('Zu wenige Songs für diese Auswahl – Zeitraum oder Charts erweitern.', 'error'); return; }
+  if (pool.length < n * (st.target + 4)) { toast('Not enough songs for these settings – widen the years or charts.', 'error'); return; }
 
   const g = {
-    teams: st.teams, target: st.target, deck: pool, discard: [],
+    teams: st.teams, target: st.target, months: st.difficulty === 'month', deck: pool, discard: [],
     players: [], turn: 0, startPlayer: 0, startDone: 0, round: 1,
     phase: 'start', current: null, slot: null, guess: null, check: null,
     challenges: [], timerEnd: 0, result: null, log: [], winner: null,
   };
   st.players.forEach((p, i) => g.players.push({
-    name: (p.name || '').trim() || (st.teams ? 'Team ' : 'Spieler ') + (i + 1),
+    name: (p.name || '').trim() || (st.teams ? 'Team ' : 'Player ') + (i + 1),
+    avatar: cleanAvatar(p.avatar),
     members: st.teams ? (p.members || '').trim() : '',
     color: COLORS[i % COLORS.length], tokens: 1, timeline: [], start: null, cid: p.cid || null,
   }));
@@ -143,9 +156,9 @@ function startGame() {
   S.game = g;
   S.screen = 'game';
   resetTurnUi();
-  log(`Ausgelost: ${g.players[g.turn].name} fängt an.`);
+  log(`Drawn: ${g.players[g.turn].name} starts.`);
   render();
-  toast(`Ausgelost: ${g.players[g.turn].name} fängt an!`);
+  toast(`${g.players[g.turn].name} starts!`);
   prepareTrack(g.current);
 }
 
@@ -170,10 +183,10 @@ function loginStart(guess) {
   g.check = MATCH.check(g.guess, c.a, c.t);
   P.timeline.push(g.current);
   const lines = [];
-  if (g.check.ok) { P.tokens++; lines.push(`Richtig erkannt: +1 Token für ${P.name}!`); }
-  else lines.push('Kein Token diesmal.');
+  if (g.check.ok) { P.tokens++; lines.push(`Got it: +1 token for ${P.name}!`); }
+  else lines.push('No token this time.');
   g.result = { lines, cardId: g.current, start: true };
-  log(`Startkarte ${P.name}: ${c.a} – ${c.t} (${c.y})${g.check.ok ? ', +1 Token' : ''}`);
+  log(`Start card ${P.name}: ${c.a} – ${c.t} (${dateLabel(c.id)})${g.check.ok ? ', +1 Token' : ''}`);
   g.phase = 'start-result';
   stopMusic();
 }
@@ -192,7 +205,7 @@ function nextAfterStart() {
     g.current = draw(g);
     g.phase = 'place';
     g.slot = null;
-    log('Startrunde vorbei – los geht\'s!');
+    log('Start round done – let\'s go!');
   }
   prepareTrack(g.current);
 }
@@ -200,7 +213,7 @@ function nextAfterStart() {
 // Normaler Zug: Position + Titel + Interpret einloggen
 function loginPlace(guess) {
   const g = S.game;
-  if (g.slot === null) return 'Zieh die Karte erst in deine Zeitleiste.';
+  if (g.slot === null) return 'Drag the card into your timeline first.';
   const c = card(g.current);
   g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
@@ -220,41 +233,41 @@ function reveal() {
   if (g.phase !== 'tokens' && g.phase !== 'place') return;
   U.pending = null;
   const A = g.players[g.turn];
-  const y = year(g.current);
+  const y = when(g.current);
   const c = card(g.current);
   const snap = A.timeline.slice();
   const lines = [];
   let gotCard = null;
 
-  if (g.check.ok) { A.tokens++; lines.push(`${A.name} hat Titel und Interpret richtig: +1 Token.`); }
+  if (g.check.ok) { A.tokens++; lines.push(`${A.name} got title and artist right: +1 token.`); }
 
   const activeOk = slotValid(A.timeline, g.slot, y);
   let thief = null;
   if (activeOk) {
     A.timeline.splice(g.slot, 0, g.current);
     gotCard = g.turn;
-    lines.push(`${A.name} lag richtig und behält die Karte.`);
+    lines.push(`${A.name} was right and keeps the card.`);
   } else {
-    lines.push(`${A.name} lag daneben.`);
+    lines.push(`${A.name} was wrong.`);
     thief = g.challenges.find(ch => slotValid(A.timeline, ch.slot, y)) || null;
     if (thief) {
       insertSorted(g.players[thief.p].timeline, g.current);
       gotCard = thief.p;
-      lines.push(`${g.players[thief.p].name} lag mit dem Token richtig und schnappt sich die Karte!`);
+      lines.push(`${g.players[thief.p].name} had the right token and steals the card!`);
     } else {
       g.discard.push(g.current);
-      lines.push('Die Karte fliegt raus.');
+      lines.push('The card is discarded.');
     }
   }
-  if (g.challenges.length) lines.push(`${g.challenges.length === 1 ? 'Der gelegte Token ist' : 'Alle gelegten Token sind'} weg.`);
+  if (g.challenges.length) lines.push(`${g.challenges.length === 1 ? 'The placed token is' : 'All placed tokens are'} gone.`);
   let correctSlot = 0;
-  while (correctSlot < snap.length && year(snap[correctSlot]) < y) correctSlot++;
+  while (correctSlot < snap.length && when(snap[correctSlot]) < y) correctSlot++;
 
   g.result = {
     lines, gotCard, cardId: g.current, snap, slot: g.slot, activeOk,
     challenges: g.challenges.slice(), thief: thief ? thief.p : null, correctSlot,
   };
-  log(`${c.a} – ${c.t} (${c.y}): ${gotCard === null ? 'raus' : 'geht an ' + g.players[gotCard].name}${g.check.ok ? ' · +1 Token für ' + A.name : ''}`);
+  log(`${c.a} – ${c.t} (${dateLabel(c.id)}): ${gotCard === null ? 'discarded' : 'goes to ' + g.players[gotCard].name}${g.check.ok ? ' · +1 token for ' + A.name : ''}`);
   g.phase = 'result';
   stopMusic();
   checkWinner(gotCard); // Siegerehrung erst nach dem Aufdecken
@@ -267,7 +280,7 @@ function nextTurn() {
   g.current = draw(g);
   g.phase = 'place'; g.slot = null; g.challenges = []; g.guess = null; g.check = null; g.result = null;
   resetTurnUi();
-  if (g.current === null) { toast('Der Stapel ist leer – Spiel vorbei.', 'error'); S.screen = 'over'; return; }
+  if (g.current === null) { toast('The deck is empty – game over.', 'error'); S.screen = 'over'; return; }
   prepareTrack(g.current);
 }
 
@@ -283,7 +296,7 @@ async function prepareTrack(id) {
     U.track[id] = await MUSIC.resolve(c.a, c.t);
   } catch (e) {
     delete U.track[id];
-    toast('Musiksuche fehlgeschlagen: ' + e.message + ' – Internet da?', 'error');
+    toast('Music search failed: ' + e.message + ' – are you online?', 'error');
     render();
     return;
   }
@@ -293,7 +306,7 @@ async function prepareTrack(id) {
     g.discard.push(id);
     g.current = draw(g);
     if (g.phase === 'start') g.players[g.turn].start = g.current;
-    toast('Zu einem Song gab es keinen Ausschnitt – er wurde ersetzt.');
+    toast('One song had no preview – it was replaced.');
     render();
     prepareTrack(g.current);
     return;
@@ -327,20 +340,20 @@ async function playCurrent(fromStart, quiet) {
   if (NET.role === 'guest') {
     const gt = curTrack(g);
     if (!gt || gt === 'loading') return;
-    try { await MUSIC.play(gt.url, fromStart); } catch (e) { if (!quiet) toast('Abspielen fehlgeschlagen: ' + e.message, 'error'); }
+    try { await MUSIC.play(gt.url, fromStart); } catch (e) { if (!quiet) toast('Playback failed: ' + e.message, 'error'); }
     return;
   }
   let t = U.track[g.current];
   if (t === undefined || t === 'loading') {
     try { t = U.track[g.current] = await MUSIC.resolve(card(g.current).a, card(g.current).t); }
-    catch (e) { toast('Musiksuche fehlgeschlagen: ' + e.message, 'error'); return; }
+    catch (e) { toast('Music search failed: ' + e.message, 'error'); return; }
   }
   if (!t) { prepareTrack(g.current); return; }
   try {
     await MUSIC.play(t.url, fromStart);
   } catch (e) {
     // Browser blockiert automatisches Abspielen ohne Klick – dann einfach den Knopf drücken
-    if (!quiet) toast('Abspielen fehlgeschlagen: ' + e.message, 'error');
+    if (!quiet) toast('Playback failed: ' + e.message, 'error');
   }
 }
 
@@ -354,9 +367,9 @@ const volIcon = pct => pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉
 function volumeSlider(id = 'vol') {
   const pct = Math.round(volume * 100);
   const icon = volIcon(pct);
-  return `<label class="vol" data-kind="song" title="Lautstärke Song">
-    <button type="button" class="vol-icon" data-act="mute" aria-label="Song stumm schalten">${icon}</button>
-    <input id="${id}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Lautstärke Song">
+  return `<label class="vol" data-kind="song" title="Song volume">
+    <button type="button" class="vol-icon" data-act="mute" aria-label="Mute song">${icon}</button>
+    <input id="${id}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Song volume">
     <span class="vol-num">${pct}</span>
   </label>`;
 }
@@ -391,7 +404,7 @@ MUSIC.onChange(() => {
     if (tt && S.game) {
       tt.classList.toggle('on', U.playing);
       if (U.playing) delete tt.dataset.act; else tt.dataset.act = 'play';
-      tt.title = U.playing ? 'Läuft in Schleife' : 'Abspielen';
+      tt.title = U.playing ? 'Playing on loop' : 'Play';
       tt.querySelector('.tt-btn').textContent = U.playing ? '♪' : '▶';
       if (U.playing) tt.disabled = false;
       else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
@@ -404,26 +417,88 @@ MUSIC.onChange(() => {
 
 // ---------- Aktionen ----------
 const ACTIONS = {
-  // Setup
-  'add-player'() {
-    const st = S.settings;
-    if (st.players.length < 8) st.players.push({ name: (st.teams ? 'Team ' : 'Spieler ') + (st.players.length + 1), members: '' });
+  // Startbildschirm & Warteraum
+  'go-local'() {
+    U.seatN = 0;
+    S.game = null;
+    S.settings.players = [{ name: PROFILE.name.trim() || 'Player 1', avatar: PROFILE.avatar, members: '' }];
+    S.screen = 'room';
   },
-  'remove-player'(el) {
-    const st = S.settings, i = +el.dataset.i, p = st.players[i];
-    if (!p) return;
-    if (NET.role === 'host' ? st.players.length > 1 && p.cid !== NET.cid : st.players.length > 2) st.players.splice(i, 1);
+  'go-online'() {
+    const name = PROFILE.name.trim();
+    if (!name) { toast('Enter your name first.', 'error'); setTimeout(() => $('#me-name') && $('#me-name').focus(), 0); return; }
+    S.game = null; S.screen = 'room';
+    S.settings.players = [{ name, avatar: PROFILE.avatar, members: '', cid: NET.cid }];
+    U.lastSig = null; U.notice = null;
+    try { NET.host(NET.newCode(), name, PROFILE.avatar); } catch (e) { toast(e.message, 'error'); }
   },
+  'join-room'() { joinRoom(U.netCode); },
+  'join-link'() { joinRoom(U.joinCode); },
+  'back-home'() {
+    U.joinCode = null; U.modal = null;
+    history.replaceState(null, '', location.pathname);
+    if (NET.role === 'local') { S.game = null; S.screen = 'home'; }
+  },
+  'pick-avatar'(el) { U.picker = { for: el.dataset.for }; U.avQuery = ''; opened(); },
+  'picker-close'() { U.picker = null; },
+  'avatar-set'(el) {
+    const id = cleanAvatar(el.dataset.id);
+    if (U.picker && U.picker.for === 'me') { PROFILE.avatar = id; saveProfile(); syncMySeat(); }
+    else if (U.draft) U.draft.avatar = id;
+    U.picker = null;
+  },
+  'seat'(el) {
+    const st = S.settings, raw = el.dataset.i;
+    if (raw === 'new') {
+      if (NET.role === 'guest' || st.players.length >= ROOM_SEATS) return;
+      U.draft = { name: '', avatar: null, members: '' };
+      U.modal = { kind: 'seat', i: 'new' }; opened();
+      return;
+    }
+    const i = +raw, P = st.players[i];
+    if (!P) return;
+    if (NET.role === 'guest' && P.cid !== NET.cid) return;
+    U.draft = { name: P.name || '', avatar: P.avatar || null, members: P.members || '' };
+    U.modal = { kind: 'seat', i }; opened();
+  },
+  'draft-save'() {
+    const st = S.settings, m = U.modal, d = U.draft;
+    if (!m || !d) return;
+    const name = d.name.trim().slice(0, 20);
+    if (!name) { toast('Enter a name.', 'error'); return; }
+    const avatar = cleanAvatar(d.avatar), members = st.teams ? (d.members || '').trim().slice(0, 60) : '';
+    if (m.i === 'new') {
+      if (st.players.length < ROOM_SEATS) st.players.push({ name, avatar, members });
+    } else {
+      const P = st.players[m.i];
+      if (!P) return;
+      const mine = NET.role === 'local' ? m.i === 0 : P.cid === NET.cid;
+      if (mine) { PROFILE.name = name; PROFILE.avatar = avatar; saveProfile(); }
+      if (NET.role === 'guest') { NET.rename(name, avatar); NET.hello(); }
+      else Object.assign(P, { name, avatar, members });
+    }
+    U.modal = null; U.draft = null;
+  },
+  'draft-remove'() {
+    const st = S.settings, m = U.modal;
+    if (!m || m.i === 'new' || NET.role === 'guest') return;
+    const P = st.players[m.i];
+    if (P && P.cid !== NET.cid && !(NET.role === 'local' && m.i === 0)) st.players.splice(m.i, 1);
+    U.modal = null; U.draft = null;
+  },
+  'modal-close'() { U.modal = null; U.draft = null; },
+  'room-settings'() { if (NET.role !== 'guest') { U.modal = { kind: 'room' }; opened(); } },
   'set-teams'(el) {
     const st = S.settings, teams = el.dataset.v === '1';
     if (st.teams === teams) return;
     st.teams = teams;
     st.players.forEach((p, i) => {
-      if (/^(Spieler|Team) \d+$/.test(p.name)) p.name = (teams ? 'Team ' : 'Spieler ') + (i + 1);
+      if (/^(Player|Team|Spieler) \d+$/.test(p.name)) p.name = (teams ? 'Team ' : 'Player ') + (i + 1);
     });
   },
   'set-market'(el) { S.settings.market = el.dataset.v; },
-  'start'() { startGame(); },
+  'set-diff'(el) { S.settings.difficulty = el.dataset.v === 'month' ? 'month' : 'year'; },
+  'start'() { U.modal = null; startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
   'settings'() { U.settingsOpen = !U.settingsOpen; },
   'sfx-test'(el) {
@@ -446,11 +521,11 @@ const ACTIONS = {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
       const t = await MUSIC.resolve(SONGS[id][1], SONGS[id][2]);
-      if (!t) { toast('Testsong nicht gefunden.', 'error'); return; }
+      if (!t) { toast('Test song not found.', 'error'); return; }
       await MUSIC.play(t.url, true);
-      toast('Hörst du was? Dann passt alles. (Stoppt in 5 Sekunden)');
-      setTimeout(() => { if (!S.game) MUSIC.stop(); }, 5000);
-    } catch (e) { toast('Test fehlgeschlagen: ' + e.message, 'error'); }
+      toast('Hear something? Then you\'re all set. (Stops in 5 seconds)');
+      setTimeout(() => { if (!S.game || S.screen !== 'game') MUSIC.stop(); }, 5000);
+    } catch (e) { toast('Test failed: ' + e.message, 'error'); }
   },
 
   // Startrunde
@@ -473,7 +548,7 @@ const ACTIONS = {
     const g = S.game, p = +el.dataset.p;
     if (g.phase !== 'tokens') return;
     if (U.pending !== null && U.pending !== p) {
-      toast(`Die Lücke gehört schon ${g.players[p].name} – nimm eine andere oder zieh zurück.`, 'error');
+      toast(`That gap already belongs to ${g.players[p].name} – take another one or pull back.`, 'error');
       return;
     }
     if (controls(p)) game('withdraw', { p });
@@ -482,56 +557,54 @@ const ACTIONS = {
   'next'() { game('next'); },
 
   'quit'() {
-    if (!confirm(NET.role === 'host' ? 'Spiel für alle beenden?' : 'Spiel wirklich beenden?')) return;
-    stopMusic(); S.game = null; S.screen = 'setup';
+    if (!confirm(NET.role === 'host' ? 'End the game for everyone?' : 'Really end the game?')) return;
+    stopMusic(); S.game = null; S.screen = 'room';
   },
   'again'() { stopMusic(); startGame(); },
-  'to-setup'() { stopMusic(); S.game = null; S.screen = 'setup'; },
+  'to-setup'() { stopMusic(); S.game = null; S.screen = 'room'; },
 
   // Online
-  'room-create'() {
-    const name = (U.netName || '').trim();
-    if (!name) { toast('Gib erst deinen Namen ein.', 'error'); $('#net-name') && $('#net-name').focus(); return; }
-    S.game = null; S.screen = 'setup';
-    S.settings.players = [{ name, members: '', cid: NET.cid }];
-    U.lastSig = null; U.notice = null;
-    try { NET.host(NET.newCode(), name); } catch (e) { toast(e.message, 'error'); }
-  },
-  'room-join'() {
-    const name = (U.netName || '').trim();
-    const code = (U.netCode || '').trim().toUpperCase();
-    if (!name) { toast('Gib erst deinen Namen ein.', 'error'); return; }
-    if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Der Raum-Code hat 5 Zeichen.', 'error'); return; }
-    stopMusic();
-    U.netReady = false; U.seenNotice = undefined; U.autoKey = null;
-    try { NET.join(code, name); } catch (e) { toast(e.message, 'error'); }
-  },
   'leave-room'() {
-    if (NET.role === 'host' && S.game && S.screen === 'game' && !confirm('Raum schließen? Das Spiel endet für alle.')) return;
+    if (NET.role === 'host' && !confirm('Close the room for everyone?')) return;
     leaveRoom();
   },
   'copy-link'() {
     const link = NET.inviteLink();
     (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
-      .then(() => toast('Link kopiert – schick ihn rum!'), () => toast(link));
+      .then(() => toast('Invite link copied – send it around!'), () => toast(link));
   },
 };
 
-const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'add-player', 'remove-player', 'set-teams', 'set-market', 'room-create']);
+const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'set-teams', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
+
+function joinRoom(raw) {
+  const name = PROFILE.name.trim();
+  const code = (raw || '').trim().toUpperCase();
+  if (!name) { toast('Enter your name first.', 'error'); setTimeout(() => $('#me-name') && $('#me-name').focus(), 0); return; }
+  if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Room codes have 5 characters.', 'error'); return; }
+  stopMusic();
+  U.joinCode = null;
+  history.replaceState(null, '', location.pathname);
+  U.netReady = false; U.seenNotice = undefined; U.autoKey = null;
+  try { NET.join(code, name, PROFILE.avatar); } catch (e) { toast(e.message, 'error'); }
+}
+
+// Eigenes Profil geändert: im Warteraum gleich mitziehen
+function syncMySeat() {
+  if (S.screen !== 'room' || S.game) return;
+  if (NET.role === 'guest') { NET.rename(PROFILE.name.trim() || NET.name, PROFILE.avatar); NET.hello(); return; }
+  const me = NET.role === 'local' ? S.settings.players[0] : S.settings.players.find(p => p.cid === NET.cid);
+  if (me) { if (PROFILE.name.trim()) me.name = PROFILE.name.trim(); me.avatar = PROFILE.avatar; }
+}
 
 function leaveRoom() {
   const wasGuest = NET.role === 'guest';
   NET.leave();
   stopMusic();
-  if (wasGuest) {
-    S = loadLocal();
-    if (S.screen === 'game') { S.game = null; S.screen = 'setup'; }
-  } else {
-    const keep = S.settings.players.filter(p => !p.cid || p.cid === NET.cid).map(p => ({ name: p.name, members: p.members || '' }));
-    while (keep.length < 2) keep.push({ name: (S.settings.teams ? 'Team ' : 'Spieler ') + (keep.length + 1), members: '' });
-    S.settings.players = keep;
-    S.game = null; S.screen = 'setup';
-  }
+  if (wasGuest) S = loadLocal();
+  S.game = null; S.screen = 'home';
+  S.settings.players = [];
+  U.modal = null; U.draft = null; U.seatN = 0;
   U.netReady = false;
   history.replaceState(null, '', location.pathname);
 }
@@ -582,12 +655,12 @@ function runGame(act, d, from) {
 
 function placeToken(p, slot) {
   const g = S.game;
-  if (Date.now() > g.timerEnd + 400) return 'Zu spät – die Zeit ist abgelaufen.';
+  if (Date.now() > g.timerEnd + 400) return 'Too late – time is up.';
   if (!Number.isInteger(slot) || slot < 0 || slot > g.players[g.turn].timeline.length) return null;
   if (g.challenges.some(c => c.p === p)) return null;
-  if (slot === g.slot) return 'Da liegt schon die Karte.';
+  if (slot === g.slot) return 'The card is already there.';
   const owner = g.challenges.find(c => c.slot === slot);
-  if (owner) return `Die Lücke gehört schon ${g.players[owner.p].name} – nimm eine andere oder zieh zurück.`;
+  if (owner) return `That gap already belongs to ${g.players[owner.p].name} – take another one or pull back.`;
   const P = g.players[p];
   if (P.tokens < 1) return null;
   P.tokens--;
@@ -621,7 +694,10 @@ document.addEventListener('input', e => {
     box.querySelector('.vol-num').textContent = pct;
     box.querySelector('.vol-icon').textContent = volIcon(pct);
   }
-  else if (b === 'netname') { U.netName = el.value; localStorage.setItem('jg.name', el.value); }
+  else if (b === 'me-name') { PROFILE.name = el.value; saveProfile(); clearTimeout(U.nameT); U.nameT = setTimeout(() => { syncMySeat(); render(); }, 600); }
+  else if (b === 'draft-name') { if (U.draft) U.draft.name = el.value; }
+  else if (b === 'draft-members') { if (U.draft) U.draft.members = el.value; }
+  else if (b === 'av-search') { U.avQuery = el.value; render(); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
 });
 document.addEventListener('change', e => {
@@ -634,8 +710,13 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && U.settingsOpen) { U.settingsOpen = false; render(); return; }
-  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { ACTIONS['room-join'](); render(); return; }
+  if (e.key === 'Escape' && (U.settingsOpen || U.modal || U.picker)) {
+    if (U.picker) U.picker = null; else if (U.modal) { U.modal = null; U.draft = null; } else U.settingsOpen = false;
+    render(); return;
+  }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'draft-name') { ACTIONS['draft-save'](); render(); return; }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'me-name' && U.joinCode) { joinRoom(U.joinCode); render(); return; }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { joinRoom(U.netCode); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
     const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
     if (btn && !btn.disabled) btn.click();
@@ -956,13 +1037,14 @@ NET.on('status', () => render());
 
 NET.on('hello', m => {
   if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
-  const name = String(m.name || '').trim().slice(0, 20) || 'Gast';
+  const name = String(m.name || '').trim().slice(0, 20) || 'Guest';
+  const avatar = cleanAvatar(m.avatar);
   const list = S.settings.players;
   const known = list.find(p => p.cid === m.cid);
-  if (known) known.name = name;
-  else if (S.screen !== 'game') {
-    if (list.length >= 8) notify(m.cid, 'Der Raum ist voll (max. 8).');
-    else { list.push({ name, members: '', cid: m.cid }); toast(`${name} ist dabei!`); }
+  if (known) { known.name = name; known.avatar = avatar; }
+  else if (S.screen === 'room') {
+    if (list.length >= ROOM_SEATS) notify(m.cid, 'The room is full (max. 8).');
+    else { list.push({ name, avatar, members: '', cid: m.cid }); toast(`${name} joined!`); }
   }
   U.lastSig = null;
   render();
@@ -977,7 +1059,7 @@ NET.on('action', m => {
 
 NET.on('state', msg => {
   if (NET.role !== 'guest' || !msg) return;
-  if (msg.closed) { toast('Der Host hat den Raum geschlossen.', 'error'); leaveRoom(); render(); return; }
+  if (msg.closed) { toast('The host closed the room.', 'error'); leaveRoom(); render(); return; }
   if (!msg.S) return;
   const prev = S.game && U.netReady ? S.game : null;
   const prevKey = prev ? phaseKey(prev) : '';
@@ -1103,14 +1185,14 @@ function faceCard(id, cls = '', attrs = '', extra = '') {
   const c = card(id), u = coverOf(id);
   return `<div class="tcard face ${cls}" ${attrs}>
     <div class="cover">${u ? `<img src="${esc(u)}" alt="" draggable="false">` : vinylSvg(60)}</div>
-    <span class="cy">${c.y}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
+    <span class="cy ${byMonth() ? 'mo' : ''}">${dateLabel(id)}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
   </div>`;
 }
 
-const STATUS_TXT = { online: 'verbunden', connecting: 'verbinde …', offline: 'keine Verbindung', off: 'getrennt' };
+const STATUS_TXT = { online: 'connected', connecting: 'connecting …', offline: 'no connection', off: 'disconnected' };
 function roomChip() {
   if (NET.role === 'local') return '';
-  return `<span class="room-chip ${NET.status}"><span class="net-dot"></span>Raum ${esc(NET.room)}${NET.role === 'host' ? ' · Host' : ''}</span>`;
+  return `<span class="room-chip ${NET.status}"><span class="net-dot"></span>Room ${esc(NET.room)}${NET.role === 'host' ? ' · Host' : ''}</span>`;
 }
 
 function sfxSlider(kind, label) {
@@ -1118,194 +1200,294 @@ function sfxSlider(kind, label) {
   return `<div class="set-row"><span class="set-lbl">${label}</span>
     <label class="vol" data-kind="${kind}">
       <span class="vol-icon" aria-hidden="true">${volIcon(pct)}</span>
-      <input id="sfxvol-${kind}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="sfxvol" data-k="${kind}" style="--v:${pct}%" aria-label="Lautstärke ${label}">
+      <input id="sfxvol-${kind}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="sfxvol" data-k="${kind}" style="--v:${pct}%" aria-label="${label} volume">
       <span class="vol-num">${pct}</span>
     </label>
-    <button type="button" class="icon" data-act="sfx-test" data-k="${kind}" title="Anhören" aria-label="${label} anhören">▶</button></div>`;
+    <button type="button" class="icon" data-act="sfx-test" data-k="${kind}" title="Play" aria-label="Play ${label} sound">▶</button></div>`;
 }
 
 function settingsPop() {
   if (!U.settingsOpen) return '';
   return `<div class="pop-back" data-act="settings"></div>
-  <div class="settings-pop" role="dialog" aria-label="Einstellungen">
-    <div class="set-head"><h3>Einstellungen</h3><button class="icon ghost" data-act="settings" aria-label="Schließen">✕</button></div>
-    <div class="set-row"><span class="set-lbl">Song</span>${volumeSlider('vol-set')}<span class="set-pad"></span></div>
-    ${sfxSlider('login', 'Einloggen')}
+  <div class="settings-pop" role="dialog" aria-label="Settings">
+    <div class="set-head"><h3>Settings</h3><button class="icon ghost" data-act="settings" aria-label="Close">✕</button></div>
+    <div class="set-row"><span class="set-lbl">Song</span>${volumeSlider('vol-set')}<button type="button" class="icon" data-act="sound-test" title="Test sound" aria-label="Test sound">▶</button></div>
+    ${sfxSlider('login', 'Log in')}
     ${sfxSlider('tick', 'Timer')}
-    <p class="muted small">Gilt nur auf diesem Gerät.</p>
   </div>`;
 }
 
 function header() {
   let btn = '';
-  if (NET.role === 'guest') btn = `<button class="ghost small" data-act="leave-room">Raum verlassen</button>`;
-  else if (S.screen === 'game') btn = `<button class="ghost small" data-act="quit">Spiel beenden</button>`;
+  if (NET.role !== 'local' && S.screen !== 'game') btn = `<button class="ghost small" data-act="leave-room">Leave room</button>`;
+  else if (S.screen === 'game') btn = `<button class="ghost small" data-act="${NET.role === 'guest' ? 'leave-room' : 'quit'}">${NET.role === 'guest' ? 'Leave room' : 'End game'}</button>`;
+  else if (S.screen === 'room' || U.joinCode) btn = `<button class="ghost small" data-act="back-home">Back</button>`;
   const dark = theme === 'dark';
   return `<header class="top">
-    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
-    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Einstellungen" aria-label="Einstellungen">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Heller Modus' : 'Dunkler Modus'}" aria-label="${dark ? 'Heller Modus' : 'Dunkler Modus'}">${dark ? '☀' : '☾'}</button></div>
+    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">the music timeline game</span></div>
+    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? '☀' : '☾'}</button></div>
   </header>${settingsPop()}`;
 }
 
-function onlinePanel() {
-  if (NET.role === 'host') {
-    const link = NET.inviteLink();
-    return `<section class="panel online on">
-      <h3>Raum <span class="room-code">${esc(NET.room)}</span> <span class="room-chip ${NET.status}"><span class="net-dot"></span>${STATUS_TXT[NET.status] || ''}</span></h3>
-      <p>Schick deinen Freunden diesen Link – sie geben nur ihren Namen ein und sind drin:</p>
-      <div class="row"><code class="copy link">${esc(link)}</code><button class="primary small" data-act="copy-link">Link kopieren</button></div>
-      <p class="muted small">Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer beitritt, taucht unten in der Liste auf. Du kannst zusätzlich Spieler hinzufügen, die an deinem Gerät mitspielen.</p>
-      <button class="ghost small" data-act="leave-room">Raum schließen</button>
-    </section>`;
-  }
-  return `<section class="panel online">
-    <h3>Online mit Freunden spielen</h3>
-    <p class="muted small">Jeder auf seinem eigenen Gerät, egal wo. Einer erstellt einen Raum und schickt den Link rum – kein Konto nötig.</p>
-    <div class="online-grid">
-      <label class="lbl">Dein Name <input id="net-name" data-bind="netname" value="${esc(U.netName)}" maxlength="20" placeholder="z. B. Adrian" autocomplete="off"></label>
-      <div class="online-btns">
-        <button class="primary" data-act="room-create">Raum erstellen</button>
-        <span class="muted small">oder</span>
-        <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false">
-        <button data-act="room-join">Beitreten</button>
-      </div>
+// ---------- Profil & Profilbilder ----------
+// Bilder kommen aus avatars.js (window.AVATARS). Gespeichert wird nur die id.
+const PROFILE_KEY = 'jg.profile';
+let PROFILE = (() => { try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; } })()
+  || { name: localStorage.getItem('jg.name') || '', avatar: null };
+function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(PROFILE)); }
+const POOL = () => (Array.isArray(window.AVATARS) ? window.AVATARS : []);
+const avatarSrc = id => { const a = id ? POOL().find(x => x.id === id) : null; return a ? a.src : null; };
+const cleanAvatar = id => (typeof id === 'string' && avatarSrc(id) ? id : null);
+
+// Token zeigt das Profilbild, sonst die Initialen
+function chipFace(P) {
+  const src = avatarSrc(P && P.avatar);
+  return src ? `<img src="${esc(src)}" alt="" draggable="false">` : esc(initials(P.name));
+}
+
+function avatarHtml(p, cls = '', color) {
+  const src = avatarSrc(p && p.avatar);
+  const c = color || (p && p.color) || 'var(--accent)';
+  return `<span class="avatar ${src ? 'has-img' : ''} ${cls}" style="--pc:${c}">${src ? `<img src="${esc(src)}" alt="" draggable="false">` : esc(initials((p && p.name) || '?') || '?')}</span>`;
+}
+
+// Großes Profilbild + Name (Startbildschirm, Beitritts-Seite, Platz bearbeiten)
+function profileFields(d, nameId, nameBind, pickFor, extra = '') {
+  return `<button type="button" class="pc-avatar" data-act="pick-avatar" data-for="${pickFor}" title="Change picture" aria-label="Change profile picture">
+      ${avatarHtml(d, 'xl')}<span class="pc-edit" aria-hidden="true">✎</span>
+    </button>
+    <label class="lbl pc-name">Name<input id="${nameId}" data-bind="${nameBind}" value="${esc(d.name || '')}" maxlength="20" placeholder="Your name" autocomplete="off" spellcheck="false"></label>
+    ${extra}`;
+}
+
+// Fenster nur beim Öffnen einblenden, nicht bei jedem Neuzeichnen
+const anim = () => (Date.now() - (U.openedAt || 0) < 250 ? 'anim' : '');
+function opened() { U.openedAt = Date.now(); }
+
+function avatarPicker() {
+  if (!U.picker) return '';
+  const cur = U.picker.for === 'me' ? PROFILE.avatar : U.draft && U.draft.avatar;
+  const fold = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const q = fold((U.avQuery || '').trim());
+  const all = POOL();
+  const list = q ? all.filter(a => fold(a.name + ' ' + (a.tags || '')).includes(q)) : all;
+  const who = U.picker.for === 'me' ? PROFILE : (U.draft || {});
+  return `<div class="modal-back lift ${anim()}" data-act="picker-close"></div>
+  <div class="modal av-modal lift ${anim()}" role="dialog" aria-label="Profile picture">
+    <div class="set-head"><h3>Profile picture</h3><button class="icon ghost" data-act="picker-close" aria-label="Close">✕</button></div>
+    <input id="av-search" class="av-search" data-bind="av-search" value="${esc(U.avQuery || '')}" placeholder="Search …" autocomplete="off" spellcheck="false">
+    <div class="av-grid">
+      <button type="button" class="av-opt ${!cur ? 'sel' : ''}" data-act="avatar-set" data-id="">${avatarHtml({ name: who.name || '?', avatar: null }, 'opt')}<span>No picture</span></button>
+      ${list.map(a => `<button type="button" class="av-opt ${cur === a.id ? 'sel' : ''}" data-act="avatar-set" data-id="${esc(a.id)}" title="${esc(a.name)}"><span class="avatar has-img opt"><img src="${esc(a.src)}" alt="" loading="lazy" draggable="false"></span><span>${esc(a.name)}</span></button>`).join('')}
     </div>
-  </section>`;
+    ${!all.length ? '<p class="muted small">No pictures in the pool yet.</p>' : !list.length ? '<p class="muted small">Nothing found.</p>' : ''}
+  </div>`;
 }
 
-function settingsSummary(st) {
-  const m = { ALL: 'Deutschland + USA', DE: 'Deutschland', US: 'USA' }[st.market];
-  return `${st.target} Karten zum Sieg · ${st.from}–${st.to} · ${m}${st.teams ? ' · Teams' : ''}`;
-}
-
-function lobbyView() {
-  const st = S.settings;
-  const list = st.players.map((p, i) => `<div class="prow"><span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span><b>${esc(p.name)}</b>${p.cid === NET.cid ? ' <span class="tag">du</span>' : p.cid ? ' <span class="tag">online</span>' : ' <span class="tag">beim Host</span>'}</div>`).join('');
-  return `<main class="setup">
-    <section class="panel online on">
-      <h3>Raum <span class="room-code">${esc(NET.room)}</span> <span class="room-chip ${NET.status}"><span class="net-dot"></span>${STATUS_TXT[NET.status] || ''}</span></h3>
-      <p>Du bist drin als <b>${esc(NET.name)}</b>. Warte, bis der Host das Spiel startet.</p>
-      <label class="lbl">Dabei (${st.players.length}/8)</label>
-      <div class="plist">${list}</div>
-      <p class="muted small">${settingsSummary(st)}</p>
-      <button class="ghost small" data-act="leave-room">Raum verlassen</button>
+// ---------- Startbildschirm ----------
+function homeView() {
+  return `<main class="home">
+    <section class="home-main">
+      <h1>Listen. Guess the year.<br>Build your timeline.</h1>
+      <p class="home-lead">A song plays – drag the card to where you think it belongs on your timeline and type title and artist. First to ${S.settings.target} cards in the right order wins.</p>
+      <div class="home-modes">
+        <button class="mode-btn primary" data-act="go-online"><b>Online</b><span>Everyone on their own device</span></button>
+        <button class="mode-btn" data-act="go-local"><b>Local</b><span>Everyone plays on this device</span></button>
+      </div>
+      <div class="join-box">
+        <span class="lbl">Join room</span>
+        <div class="join-row">
+          <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+          <button data-act="join-room">Join</button>
+        </div>
+      </div>
+      <section class="rules">
+        <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} How to play</button>
+        ${U.rulesOpen ? rulesHtml() : ''}
+      </section>
     </section>
-    <section class="panel">${soundPanel()}</section>
-    <section class="panel rules">
-      <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} So wird gespielt</button>
-      ${U.rulesOpen ? rulesHtml() : ''}
+    <section class="panel pcard">
+      <h2>Edit profile</h2>
+      ${profileFields(PROFILE, 'me-name', 'me-name', 'me')}
+    </section>
+  </main>`;
+}
+
+// Wer über einen Einladungslink kommt, sieht nur sein Profil und „Join room“
+function joinView() {
+  return `<main class="join-page">
+    <section class="panel pcard">
+      <span class="join-code-lbl">Room</span>
+      <div class="join-code">${esc(U.joinCode)}</div>
+      ${profileFields(PROFILE, 'me-name', 'me-name', 'me')}
+      <button class="primary big" data-act="join-link">Join room</button>
     </section>
   </main>`;
 }
 
 function connectingView() {
-  return `<main class="setup"><section class="panel online on">
-    <h3>Raum <span class="room-code">${esc(NET.room)}</span></h3>
-    <p>${NET.status === 'offline' ? 'Keine Verbindung – ich versuche es weiter …' : 'Verbinde …'} Wenn das länger dauert: Stimmt der Code, und ist der Host noch da?</p>
-    <button class="ghost small" data-act="leave-room">Abbrechen</button>
+  return `<main class="join-page"><section class="panel pcard">
+    <span class="join-code-lbl">Room</span>
+    <div class="join-code">${esc(NET.room)}</div>
+    <p>${NET.status === 'offline' ? 'No connection – still trying …' : 'Connecting …'}</p>
+    <p class="muted small">Taking long? Check the code and whether the host is still there.</p>
+    <button class="ghost small" data-act="leave-room">Cancel</button>
   </section></main>`;
 }
 
-function soundPanel() {
-  return `<div class="sp-panel">
-    <h3>Musik</h3>
-    <p class="muted">Die Songs laufen direkt hier im Browser – je 30 Sekunden, meist der bekannteste Teil. Kein Konto, kein Abo, nichts einzurichten.</p>
-    <p class="muted small">Für die Runde einfach Laptop oder Handy an eine Box hängen. Titel und Interpret werden nirgends angezeigt, bis aufgedeckt wird.</p>
-    <div class="row"><button data-act="sound-test">🔊 Ton testen</button>${volumeSlider()}</div>
+// ---------- Warteraum: Plätze rund um den ausgeschalteten Plattenspieler ----------
+const ROOM_SEATS = 8;
+function roomSeatPos(k) {
+  const a = (90 + k * 360 / ROOM_SEATS) * Math.PI / 180;
+  return `left:${(50 + 40 * Math.cos(a)).toFixed(2)}%;top:${(50 + 37 * Math.sin(a)).toFixed(2)}%`;
+}
+
+function idleTurntable() {
+  return `<div class="turntable idle" aria-hidden="true">
+    <span class="platter"><span class="record"><span class="label"></span></span></span>
+    <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
+    <span class="tt-led"></span>
   </div>`;
 }
 
+function settingsSummary(st) {
+  const m = { ALL: 'Germany + USA', DE: 'Germany', US: 'USA' }[st.market];
+  return `${st.target} cards to win · ${st.from}–${st.to} · ${m}${st.difficulty === 'month' ? ' · Month/Year' : ''}${st.teams ? ' · Teams' : ''}`;
+}
 
-function setupView() {
+function roomView() {
+  const st = S.settings, guest = NET.role === 'guest', online = NET.role !== 'local';
+  const canAdd = !guest && st.players.length < ROOM_SEATS;
+  const prevN = U.seatN || 0;
+  U.seatN = st.players.length;
+  let seats = '';
+  for (let k = 0; k < ROOM_SEATS; k++) {
+    const p = st.players[k];
+    if (p) {
+      const color = COLORS[k % COLORS.length];
+      const me = online && p.cid === NET.cid;
+      const tag = me ? 'you' : online && k === 0 ? 'host' : online && !p.cid ? 'here' : '';
+      const editable = !guest || me;
+      seats += `<button type="button" class="rseat taken ${me ? 'me' : ''} ${k >= prevN ? 'sit' : ''}" style="${roomSeatPos(k)};--pc:${color};--d:${(k - prevN) * 70}ms" data-act="seat" data-i="${k}" ${editable ? '' : 'tabindex="-1"'} title="${esc(p.name)}">
+        ${avatarHtml({ ...p, color }, 'seat-av')}
+        <span class="rs-name">${esc(p.name || 'Player ' + (k + 1))}</span>${tag ? `<span class="rs-tag">${tag}</span>` : ''}
+      </button>`;
+    } else {
+      seats += canAdd
+        ? `<button type="button" class="rseat open" style="${roomSeatPos(k)}" data-act="seat" data-i="new" title="Add a player" aria-label="Add a player"><span class="rs-plus">+</span><span class="rs-name">free</span></button>`
+        : `<div class="rseat open dim" style="${roomSeatPos(k)}"><span class="rs-plus"></span></div>`;
+    }
+  }
+  const codeBox = online
+    ? `<div class="room-box"><span>Room code</span><b>${esc(NET.room)}</b><button class="ghost small" data-act="copy-link">Copy invite link</button></div>`
+    : `<div class="room-box"><span>Mode</span><b>Local</b><em>one device</em></div>`;
+  const actions = guest
+    ? `<p class="room-wait">Waiting for the host to start the game …</p>`
+    : `<div class="room-actions"><button class="ghost big" data-act="room-settings">Room settings</button><button class="primary big" data-act="start" ${st.players.length < 2 ? 'disabled' : ''}>Start game</button></div>`;
+  return `<main class="room">
+    <div class="room-top">
+      ${codeBox}
+      <div class="room-title"><h1>Jahrgang</h1><p>${online ? (guest ? 'Online room' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
+      <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${st.teams ? 'Teams' : 'Solo'}</em></div>
+    </div>
+    <section class="room-table">
+      <div class="felt"></div>
+      <div class="room-center">${idleTurntable()}</div>
+      ${seats}
+    </section>
+    ${actions}
+    <p class="muted small room-sum">${settingsSummary(st)}</p>
+  </main>`;
+}
+
+// ---------- Fenster: Platz bearbeiten, Raumeinstellungen ----------
+function seatModal() {
+  const m = U.modal, d = U.draft;
+  if (!m || m.kind !== 'seat' || !d) return '';
+  const st = S.settings, isNew = m.i === 'new';
+  const P = isNew ? null : st.players[m.i];
+  const guestSeat = P && NET.role === 'host' && P.cid && P.cid !== NET.cid;
+  if (guestSeat) {
+    return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
+    <div class="modal pmodal ${anim()}" role="dialog" aria-label="${esc(P.name)}">
+      <div class="set-head"><h3>${esc(P.name)}</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
+      <div class="pm-center">${avatarHtml({ ...P, color: COLORS[m.i % COLORS.length] }, 'xl')}</div>
+      <div class="modal-btns"><button class="ghost" data-act="draft-remove">Remove from room</button><button class="primary" data-act="modal-close">Done</button></div>
+    </div>`;
+  }
+  const mine = P && (NET.role === 'local' ? m.i === 0 : P.cid === NET.cid);
+  const canRemove = !isNew && !mine && NET.role !== 'guest' && (NET.role === 'host' ? true : st.players.length > 1);
+  const members = st.teams ? `<label class="lbl">Team members <input id="draft-members" data-bind="draft-members" value="${esc(d.members || '')}" maxlength="60" placeholder="optional"></label>` : '';
+  return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
+  <div class="modal pmodal ${anim()}" role="dialog" aria-label="${isNew ? 'New player' : 'Edit player'}">
+    <div class="set-head"><h3>${isNew ? (st.teams ? 'New team' : 'New player') : mine ? 'Your profile' : 'Edit player'}</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
+    ${profileFields({ ...d, color: COLORS[(isNew ? st.players.length : m.i) % COLORS.length] }, 'draft-name', 'draft-name', 'draft', members)}
+    <div class="modal-btns">${canRemove ? '<button class="ghost" data-act="draft-remove">Remove</button>' : ''}<button class="primary" data-act="draft-save">${isNew ? 'Take a seat' : 'Save'}</button></div>
+  </div>`;
+}
+
+function roomSettingsModal() {
+  if (!U.modal || U.modal.kind !== 'room') return '';
   const st = S.settings;
-  const teams = st.teams;
-  const pool = poolFor(st).length;
   const years = [];
   for (let y = MIN_YEAR; y <= MAX_YEAR; y++) years.push(y);
   const yearOpts = sel => years.map(y => `<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`).join('');
-  const word = teams ? 'Team' : 'Spieler';
-  const online = NET.role === 'host';
-  const canRemove = p => online ? st.players.length > 1 && p.cid !== NET.cid : st.players.length > 2;
-  const players = st.players.map((p, i) => `<div class="prow">
-      <span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span>${online ? `<span class="tag">${p.cid === NET.cid ? 'du' : p.cid ? 'online' : 'hier'}</span>` : ''}
-      <div class="pfields">
-        <input id="pname-${i}" data-bind="pname" data-i="${i}" value="${esc(p.name)}" maxlength="20" aria-label="Name ${word} ${i + 1}">
-        ${teams ? `<input id="pmem-${i}" class="members" data-bind="pmembers" data-i="${i}" value="${esc(p.members || '')}" maxlength="60" placeholder="Wer ist im Team? (optional)">` : ''}
-      </div>
-      <button class="icon" data-act="remove-player" data-i="${i}" ${canRemove(p) ? '' : 'disabled'} title="Entfernen">✕</button>
-    </div>`).join('');
-
-  return `<main class="setup">
-    <section class="hero">
-      <h1>Hör rein. Schätz das Jahr.<br>Bau deine Zeitleiste.</h1>
-      <p>Ein Song läuft – zieh die Karte an die Stelle in deiner Zeitleiste, wo du ihn vermutest, und tipp Titel und Interpret. Wer zuerst ${st.target} Karten richtig liegen hat, gewinnt.</p>
-    </section>
-
-    ${onlinePanel()}
-
-    <div class="setup-grid">
-      <section class="panel">${soundPanel()}</section>
-
-      <section class="panel">
-        <h3>Spiel einstellen</h3>
-        <div class="seg">
-          <button class="${!teams ? 'sel' : ''}" data-act="set-teams" data-v="0">Jeder für sich</button>
-          <button class="${teams ? 'sel' : ''}" data-act="set-teams" data-v="1">Teams</button>
-        </div>
-        <label class="lbl">${teams ? 'Teams' : 'Spieler'} (${st.players.length}/8)</label>
-        <div class="plist">${players}</div>
-        <button class="ghost small" data-act="add-player" ${st.players.length >= 8 ? 'disabled' : ''}>+ ${word} hinzufügen</button>
-        ${teams ? '<p class="muted small">Jedes Team spielt wie ein Spieler: gemeinsame Zeitleiste, gemeinsame Token.</p>' : ''}
-
-        <div class="opts">
-          <label class="lbl">Karten zum Sieg
-            <select data-bind="target">${[5, 6, 7, 8, 9, 10, 12, 15].map(n => `<option ${n === st.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
-          </label>
-          <label class="lbl">Von <select data-bind="from">${yearOpts(st.from)}</select></label>
-          <label class="lbl">Bis <select data-bind="to">${yearOpts(st.to)}</select></label>
-        </div>
-        <label class="lbl">Charts</label>
-        <div class="seg">
-          <button class="${st.market === 'ALL' ? 'sel' : ''}" data-act="set-market" data-v="ALL">Deutschland + USA</button>
-          <button class="${st.market === 'DE' ? 'sel' : ''}" data-act="set-market" data-v="DE">Deutschland</button>
-          <button class="${st.market === 'US' ? 'sel' : ''}" data-act="set-market" data-v="US">USA</button>
-        </div>
-        <p class="muted small">${pool} Songs im Stapel.</p>
-        <button class="primary big" data-act="start">Spiel starten</button>
-      </section>
+  return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
+  <div class="modal rmodal ${anim()}" role="dialog" aria-label="Room settings">
+    <div class="set-head"><h3>Room settings</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
+    <label class="lbl">Mode</label>
+    <div class="seg">
+      <button class="${!st.teams ? 'sel' : ''}" data-act="set-teams" data-v="0">Solo</button>
+      <button class="${st.teams ? 'sel' : ''}" data-act="set-teams" data-v="1">Teams</button>
     </div>
-
-    <section class="panel rules">
-      <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} So wird gespielt</button>
-      ${U.rulesOpen ? rulesHtml() : ''}
-    </section>
-  </main>`;
+    <label class="lbl">Difficulty</label>
+    <div class="seg">
+      <button class="${st.difficulty !== 'month' ? 'sel' : ''}" data-act="set-diff" data-v="year">Year</button>
+      <button class="${st.difficulty === 'month' ? 'sel' : ''}" data-act="set-diff" data-v="month">Month/Year</button>
+    </div>
+    <label class="lbl">Songs</label>
+    <div class="seg">
+      <button class="${st.market === 'ALL' ? 'sel' : ''}" data-act="set-market" data-v="ALL">Germany + USA</button>
+      <button class="${st.market === 'DE' ? 'sel' : ''}" data-act="set-market" data-v="DE">Germany</button>
+      <button class="${st.market === 'US' ? 'sel' : ''}" data-act="set-market" data-v="US">USA</button>
+    </div>
+    <div class="opts">
+      <label class="lbl">Cards to win
+        <select data-bind="target">${[5, 6, 7, 8, 9, 10, 12, 15].map(n => `<option ${n === st.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      </label>
+      <label class="lbl">From <select data-bind="from">${yearOpts(st.from)}</select></label>
+      <label class="lbl">To <select data-bind="to">${yearOpts(st.to)}</select></label>
+    </div>
+    <p class="muted small">${poolFor(st).length} songs in the deck.</p>
+    <div class="modal-btns"><button class="primary" data-act="modal-close">Done</button></div>
+  </div>`;
 }
 
 function rulesHtml() {
   return `<div class="rules-body">
-    <p><b>Ziel:</b> Als Erste:r die eingestellte Zahl an Karten (Standard 10) in der eigenen Zeitleiste haben – die Startkarte zählt mit. Das genaue Jahr muss man nicht kennen, nur ob ein Song älter oder neuer ist als die anderen.</p>
-    <p><b>Start:</b> Die Reihenfolge wird ausgelost, dann geht es im Uhrzeigersinn. Alle starten mit 1 Token und einer verdeckten Startkarte. Reihum wird jede Startkarte abgespielt – wer Titel und Interpret richtig eintippt, bekommt +1 Token. Dann wird sie aufgedeckt und ist der Anfang der Zeitleiste.</p>
-    <p><b>Dein Zug:</b> Song hören, Karte in die Zeitleiste ziehen, Titel und Interpret eintippen und alles zusammen einloggen. Titel und Interpret richtig (bei mehreren Artists reicht einer) = +1 Token – egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen.</p>
-    <p><b>Token legen:</b> Nach dem Einloggen haben die anderen ${TIMER_MS / 1000} Sekunden, um einen Token in deine Zeitleiste zu legen – dorthin, wo der Song ihrer Meinung nach wirklich hingehört. Wer zuerst auf einer Lücke liegt, hat sie; die anderen müssen eine andere Lücke nehmen oder ihren Token zurückziehen.</p>
-    <p><b>Aufdecken:</b> Liegst du richtig, behältst du die Karte. Liegst du falsch und ein Token liegt richtig, bekommt dessen Besitzer die Karte. Sonst fliegt sie raus. Gelegte Token sind danach immer weg – egal ob richtig oder falsch. Token kann man nur dafür einsetzen.</p>
-    <p><b>Gleiches Jahr</b> wie eine liegende Karte? Dann darf die Karte direkt davor oder dahinter.</p>
-    <p><b>Teams:</b> Jedes Team spielt wie ein Spieler – gemeinsame Zeitleiste, gemeinsame Token.</p>
+    <p><b>Goal:</b> Be the first to get the set number of cards (default 10) into your timeline – your start card counts. You don't need the exact year, only whether a song is older or newer than the others.</p>
+    <p><b>Start:</b> The order is drawn at random, then it goes clockwise. Everyone starts with 1 token and a face-down start card. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed and starts your timeline.</p>
+    <p><b>Your turn:</b> Listen, drag the card into your timeline, type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
+    <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back.</p>
+    <p><b>Reveal:</b> If you're right, you keep the card. If you're wrong and a token is right, its owner gets the card. Otherwise it's discarded. Placed tokens are always gone afterwards – right or wrong. Tokens can only be used for this.</p>
+    <p><b>Same year</b> as a card in the timeline? Then it may go right before or after it.</p>
+    <p><b>Month/Year</b> (room settings): cards show month and year, and the order has to be right down to the month. Only the same month and year may go either side. Great for rounds within one decade.</p>
+    <p><b>Teams:</b> Each team plays like one player – shared timeline, shared tokens.</p>
   </div>`;
 }
 
 function trackStatus(g) {
-  if (!HIDDEN.includes(g.phase)) return `<span class="tstat">aufgedeckt</span>`;
+  if (!HIDDEN.includes(g.phase)) return `<span class="tstat">revealed</span>`;
   const t = curTrack(g);
-  if (t === 'loading' || t === undefined) return `<span class="tstat">Song wird gesucht …</span>`;
-  if (t === null) return `<span class="tstat off">nicht gefunden</span>`;
-  return `<span class="tstat ok">bereit</span>`;
+  if (t === 'loading' || t === undefined) return `<span class="tstat">finding song …</span>`;
+  if (t === null) return `<span class="tstat off">not found</span>`;
+  return `<span class="tstat ok">ready</span>`;
 }
 
 function guessInputs(btnAct, btnLabel, disabled) {
   return `<div class="guess">
-    <label><span>Titel</span><input id="guess-t" data-bind="guess-t" value="${esc(U.guess.t)}" placeholder="Songtitel" autocomplete="off" spellcheck="false"></label>
-    <label><span>Interpret</span><input id="guess-a" data-bind="guess-a" value="${esc(U.guess.a)}" placeholder="Artist (bei Features reicht einer)" autocomplete="off" spellcheck="false"></label>
+    <label><span>Title</span><input id="guess-t" data-bind="guess-t" value="${esc(U.guess.t)}" placeholder="Song title" autocomplete="off" spellcheck="false"></label>
+    <label><span>Artist</span><input id="guess-a" data-bind="guess-a" value="${esc(U.guess.a)}" placeholder="Artist" autocomplete="off" spellcheck="false"></label>
     <button class="primary login" data-act="${btnAct}" ${disabled ? 'disabled' : ''}>${btnLabel}</button>
   </div>`;
 }
@@ -1313,35 +1495,45 @@ function guessInputs(btnAct, btnLabel, disabled) {
 function guessReview(g) {
   const c = card(g.result.cardId);
   const mark = ok => `<span class="mark ${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'}</span>`;
-  const shown = v => v ? `„${esc(v)}“` : '<i>leer</i>';
+  const shown = v => v ? `“${esc(v)}”` : '<i>empty</i>';
   return `<div class="review">
-    <div>${mark(g.check.title)} Titel: ${shown(g.guess.t)} ${g.check.title ? '' : `<span class="muted">→ ${esc(c.t)}</span>`}</div>
-    <div>${mark(g.check.artist)} Interpret: ${shown(g.guess.a)} ${g.check.artist ? '' : `<span class="muted">→ ${esc(c.a)}</span>`}</div>
+    <div>${mark(g.check.title)} Title: ${shown(g.guess.t)} ${g.check.title ? '' : `<span class="muted">→ ${esc(c.t)}</span>`}</div>
+    <div>${mark(g.check.artist)} Artist: ${shown(g.guess.a)} ${g.check.artist ? '' : `<span class="muted">→ ${esc(c.a)}</span>`}</div>
   </div>`;
 }
 
 // --- Plätze rund um den Tisch: wer dran ist, sitzt unten vorne ---
+// Waagerecht in % der Tischbreite, senkrecht mit festem Abstand zur Mitte.
+// Plätze oben hängen nach oben weg, Plätze unten nach unten – so ragt keiner in den Plattenspieler.
+const SEAT_DY = 124;
 function seatPos(k, n) {
-  const a = (90 + k * 360 / n) * Math.PI / 180;
-  return { x: 50 + 41 * Math.cos(a), y: 50 + 38 * Math.sin(a) };
+  return seatAt(90 + k * 360 / n);
+}
+function seatAt(deg) {
+  const a = deg * Math.PI / 180;
+  // schräg oben/unten sitzende Plätze ganz nach außen schieben, damit sie nicht an den Kartenstapel stoßen
+  const s = Math.max(-1, Math.min(1, Math.sin(a) * 1.5));
+  return {
+    x: 50 + 41 * Math.cos(a), s,
+    left: (50 + 41 * Math.cos(a)).toFixed(2) + '%',
+    top: `calc(50% + ${(s * SEAT_DY).toFixed(1)}px)`,
+    translate: `-50% ${(-50 + 50 * s).toFixed(1)}%`,
+  };
 }
 
 function seatHtml(g, i, k) {
   const P = g.players[i], active = i === g.turn, pos = seatPos(k, g.players.length);
   const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
   const ini = esc(initials(P.name));
-  let chips = '';
-  for (let j = 0; j < Math.min(P.tokens, 10); j++) chips += `<span class="chip">${ini}</span>`;
-  if (P.tokens > 10) chips += `<span class="more">+${P.tokens - 10}</span>`;
-  if (!P.tokens) chips = `<span class="no-tok">${placed ? 'Token liegt' : 'keine Token'}</span>`;
+  // Token nur noch als kurze Angabe – gezogen wird aus der großen Ablage am Zeitstrahl
+  const tok = placed ? 'token down' : `<span class="mini-chip"></span>${P.tokens}`;
   const fan = active ? '' : `<div class="fan">${P.timeline.slice(-12).map(id => {
     const u = coverOf(id);
-    return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${year(id)}</span></span>`;
+    return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
   }).join('')}</div>`;
-  const you = NET.role !== 'local' && controls(i) ? '<span class="you">du</span>' : '';
-  return `<div class="seat ${active ? 'active' : ''}" data-seat="${i}" style="--x:${pos.x.toFixed(2)}%;--y:${pos.y.toFixed(2)}%;--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
-    <div class="plate"><span class="avatar" ${active ? `style="${phaseDelay(1800)}"` : ''}>${ini}</span><div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} Karten${active ? ' · am Zug' : ''}</div></div></div>
-    <div class="chips">${chips}</div>
+  const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
+  return `<div class="seat ${active ? 'active' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
+    <div class="plate">${avatarHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span>${active ? ' · their turn' : ''}</div></div></div>
     ${fan}
   </div>`;
 }
@@ -1358,17 +1550,17 @@ function turntable(g) {
   // nach dem Aufdecken liegt das Cover als Plattenlabel auf
   const cov = !hidden && g.current !== null && g.current >= 0 ? coverOf(g.current) : null;
   return `<div class="tt-col">
-    <button class="turntable ${on ? 'on' : ''}" ${on ? '' : 'data-act="play"'} ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Läuft in Schleife' : 'Abspielen'}" aria-label="${on ? 'Song läuft' : 'Song abspielen'}">
+    <button class="turntable ${on ? 'on' : ''}" ${on ? '' : 'data-act="play"'} ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Playing on loop' : 'Play'}" aria-label="${on ? 'Song is playing' : 'Play song'}">
       <span class="platter"><span class="record" style="${phaseDelay(1800)}"><span class="label" ${cov ? `style="background:url('${esc(cov)}') center/cover"` : ''}></span></span></span>
       <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
       <span class="tt-led"></span><span class="tt-btn">${on ? '♪' : '▶'}</span>
     </button>
     <div class="tt-ctrl">
-      <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="Von vorn" aria-label="Von vorn">↺</button>
+      <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="From the start" aria-label="Play from the start">↺</button>
       <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
       <span id="play-time" class="tt-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration || 30) + ' s' : '0 / 30 s'}</span>
     </div>
-    <div class="tt-sub">${trackStatus(g)}${volumeSlider()}</div>
+    <div class="tt-sub">${trackStatus(g)}</div>
   </div>`;
 }
 
@@ -1376,10 +1568,10 @@ function centerHtml(g) {
   const start = g.phase === 'start' || g.phase === 'start-result';
   const left = Math.max(0, g.timerEnd - Date.now());
   const side = g.phase === 'tokens'
-    ? `<div class="timer-ring ${left < 2500 ? 'hurry' : ''}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="tr-bg" cx="22" cy="22" r="19"/><circle id="timer-arc" class="tr-fg" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="100" style="stroke-dashoffset:${(100 - left / TIMER_MS * 100).toFixed(1)}"/></svg><span id="timer-num">${Math.ceil(left / 1000)}</span></div><div class="side-lbl">Token legen!</div>`
-    : `<div class="round-box"><span>${start ? 'Start' : 'Runde'}<b>${start ? `${g.startDone + 1}/${g.players.length}` : g.round}</b></span></div>`;
+    ? `<div class="timer-ring ${left < 2500 ? 'hurry' : ''}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="tr-bg" cx="22" cy="22" r="19"/><circle id="timer-arc" class="tr-fg" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="100" style="stroke-dashoffset:${(100 - left / TIMER_MS * 100).toFixed(1)}"/></svg><span id="timer-num">${Math.ceil(left / 1000)}</span></div><div class="side-lbl">Place tokens!</div>`
+    : `<div class="round-box"><span>${start ? 'Start' : 'Round'}<b>${start ? `${g.startDone + 1}/${g.players.length}` : g.round}</b></span></div>`;
   return `<div class="center">
-    <div class="pile"><div class="pile-stack">${backCard()}${backCard()}${backCard()}</div><div class="pile-n">${deckCount(g)} im Stapel</div></div>
+    <div class="pile"><div class="pile-stack">${backCard()}${backCard()}${backCard()}</div><div class="pile-n">${deckCount(g)} in the deck</div></div>
     ${turntable(g)}
     <div class="side">${side}</div>
   </div>`;
@@ -1388,7 +1580,11 @@ function centerHtml(g) {
 function tableHtml(g) {
   const n = g.players.length;
   return `<section class="table">
-    <div class="felt"><div class="ring-wrap"><div class="ring" style="--rot:${U.ringRot}deg"></div></div></div>
+    <div class="felt"><div class="ring-wrap"><svg class="ring" viewBox="0 0 100 100" style="--rot:${U.ringRot}deg" aria-hidden="true">
+      <defs><marker id="ring-head" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="2.6" markerHeight="2.6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+      <path d="M78.3 16.3A44 44 0 0 0 23.6 14.9" marker-end="url(#ring-head)"/>
+      <path d="M21.7 83.7A44 44 0 0 0 76.4 85.1" marker-end="url(#ring-head)"/>
+    </svg></div></div>
     <div class="seats">${g.players.map((P, i) => seatHtml(g, i, (i - g.turn + n) % n)).join('')}</div>
     ${centerHtml(g)}
   </section>`;
@@ -1426,9 +1622,9 @@ function frontTimeline(g) {
         html += faceCard(r.cardId, cls, 'data-reveal', `<span class="verdict">${r.activeOk ? '✓' : '✗'}</span>`);
       } else if (ch) {
         const C = g.players[ch.p], win = r.thief === ch.p;
-        html += `<div class="tgap has ${rv.wait ? '' : win ? 'win' : 'lose'}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${esc(initials(C.name))}</span>${win && !rv.wait ? '<span class="mark-s">✓</span>' : ''}</div>`;
+        html += `<div class="tgap has ${rv.wait ? '' : win ? 'win' : 'lose'}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${chipFace(C)}</span>${win && !rv.wait ? '<span class="mark-s">✓</span>' : ''}</div>`;
       } else if (!r.activeOk && r.thief === null && i === r.correctSlot && rv.done) {
-        html += `<div class="tgap hint" title="Hier wäre es richtig gewesen">hier</div>`;
+        html += `<div class="tgap hint" title="This would have been right">here</div>`;
       }
       if (i < r.snap.length) html += `<div class="slot">${faceCard(r.snap[i])}</div>`;
     }
@@ -1443,18 +1639,18 @@ function frontTimeline(g) {
   for (let i = 0; i <= tl.length; i++) {
     if (g.slot === i) {
       html += place && mine
-        ? backCard(`in-tl draggable ${U.settle ? 'settle' : ''}`, 'data-drag="card" title="Ziehen zum Verschieben"')
+        ? backCard(`in-tl draggable ${U.settle ? 'settle' : ''}`, 'data-drag="card" title="Drag to move"')
         : backCard(place ? `in-tl ${U.settle ? 'settle' : ''}` : 'locked');
     } else if (phase === 'tokens') {
       const ch = g.challenges.find(c => c.slot === i);
       if (ch) {
-        const C = g.players[ch.p], ini = esc(initials(C.name));
+        const C = g.players[ch.p], ini = chipFace(C);
         html += controls(ch.p)
-          ? `<button class="tgap has" data-gap="${i}" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: Token zurückziehen"><span class="chip">${ini}</span></button>`
+          ? `<button class="tgap has" data-gap="${i}" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: pull token back"><span class="chip">${ini}</span></button>`
           : `<div class="tgap has" data-gap="${i}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${ini}</span></div>`;
       } else {
         html += tokOpen
-          ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Token hierhin legen"><span class="drop"></span></button>`
+          ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Place token here"><span class="drop"></span></button>`
           : `<div class="tgap" data-gap="${i}"><span class="drop"></span></div>`;
       }
     }
@@ -1469,33 +1665,33 @@ function frontControls(g) {
   switch (g.phase) {
     case 'start':
       return mine
-        ? `<div class="foot-main"><p><b>Deine Startkarte läuft.</b> Erkennst du sie? Titel und Interpret richtig = +1 Token. Leer lassen geht auch.</p>${guessInputs('login-start', 'Einloggen &amp; aufdecken', false)}</div>`
-        : `<div class="foot-main"><p><b>${esc(A.name)}</b> hört die eigene Startkarte und tippt Titel und Interpret …</p></div>`;
+        ? `<div class="foot-main"><p><b>Your start card.</b> Title + artist right = +1 token.</p>${guessInputs('login-start', 'Log in &amp; reveal', false)}</div>`
+        : `<div class="foot-main"><p><b>${esc(A.name)}</b> is guessing their start card …</p></div>`;
     case 'place': {
-      if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> ordnet die Karte ein und tippt Titel und Interpret. Gleich hast du ${secs} Sekunden für deinen Token – hör genau hin!</p></div>`;
-      const hand = g.slot === null ? `<div class="hand">${backCard('hand-card draggable', `data-drag="card" title="Zieh mich in den Zeitstrahl" style="${phaseDelay(2600)}"`)}</div>` : '';
+      if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> is placing the card – get your token ready (${secs} s).</p></div>`;
+      const hand = g.slot === null ? `<div class="hand">${backCard('hand-card draggable', `data-drag="card" title="Drag me into your timeline" style="${phaseDelay(2600)}"`)}</div>` : '';
       return `${hand}<div class="foot-main"><p>${g.slot === null
-        ? '<b>Zieh die Karte in deinen Zeitstrahl</b> – dahin, wo der Song zeitlich hingehört.'
-        : '<b>Passt die Stelle?</b> Du kannst die Karte noch verschieben.'} Dann Titel und Interpret eintippen und einloggen.</p>
-        ${guessInputs('login', 'Einloggen', g.slot === null)}</div>`;
+        ? '<b>Drag the card into your timeline.</b>'
+        : '<b>Good spot?</b> You can still move it.'}</p>
+        ${guessInputs('login', 'Log in', g.slot === null)}</div>`;
     }
     case 'tokens': {
       const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
       const canAny = others.some(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
       const lying = others.some(i => controls(i) && g.challenges.some(c => c.p === i));
       let txt;
-      if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>`;
-      else if (canAny) txt = `<p><b>Token legen!</b> Liegt ${esc(A.name)} falsch? Zieh einen Token von rechts in die Lücke, wo der Song wirklich hingehört – oder Token antippen und dann die Lücke. Wer zuerst liegt, hat die Lücke.</p>`;
-      else if (lying) txt = `<p><b>Dein Token liegt.</b> Antippen, um ihn zurückzuziehen.</p>`;
-      else txt = `<p>${mine ? '<b>Eingeloggt!</b> ' : ''}Die anderen können jetzt Token gegen ${esc(A.name)} legen …</p>`;
-      return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Alle fertig – aufdecken</button>`;
+      if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: tap a free gap.</p>`;
+      else if (canAny) txt = `<p><b>Place a token!</b> Is ${esc(A.name)} wrong? Drag your token into the right gap.</p>`;
+      else if (lying) txt = `<p><b>Your token is down.</b> Tap it to pull it back.</p>`;
+      else txt = `<p>${mine ? '<b>Logged in!</b> ' : ''}Waiting for tokens …</p>`;
+      return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Everyone done – reveal</button>`;
     }
     case 'start-result':
     case 'result': {
       const rv = revealState(g), r = g.result;
       const btn = g.phase === 'start-result'
-        ? `<button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Nächste Startkarte' : 'Los geht\'s'}</button>`
-        : `<button class="primary" data-act="next">${g.winner !== null && g.winner !== undefined ? 'Zur Siegerehrung' : 'Weiter'}</button>`;
+        ? `<button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Next start card' : 'Let\'s go'}</button>`
+        : `<button class="primary" data-act="next">${g.winner !== null && g.winner !== undefined ? 'See the winner' : 'Next'}</button>`;
       return `<div class="result-info res-row ${rv.wait ? 'wait' : ''}" style="flex:1"><div>${guessReview(g)}<div class="res-lines">${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div></div>${btn}</div>`;
     }
   }
@@ -1508,20 +1704,20 @@ function tokenTray(g) {
   const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
   const cols = Math.ceil(others.length / 3);
   const piles = others.map(i => {
-    const P = g.players[i], n = P.tokens, ini = esc(initials(P.name));
+    const P = g.players[i], n = P.tokens, ini = chipFace(P);
     const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
     const can = g.phase === 'tokens' && controls(i) && !placed && n > 0;
     let stack = '';
     const show = Math.min(n, 4);
     for (let j = 0; j < show; j++) {
       const top = j === show - 1;
-      stack += `<span class="chip big ${top && can ? 'drag-me' : ''} ${top && U.pending === i ? 'sel' : ''}" style="--j:${j};${top && can ? phaseDelay(1500) : ''}" ${top && can ? `data-drag="token" data-p="${i}" title="In eine Lücke ziehen"` : ''}>${ini}</span>`;
+      stack += `<span class="chip big ${top && can ? 'drag-me' : ''} ${top && U.pending === i ? 'sel' : ''}" style="--j:${j};${top && can ? phaseDelay(1500) : ''}" ${top && can ? `data-drag="token" data-p="${i}" title="Drag into a gap"` : ''}>${ini}</span>`;
     }
     if (!n) stack = `<span class="chip big empty">${ini}</span>`;
     const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
     return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${P.color}" title="${esc(P.name)}: ${n} Token">
       <div class="tok-stack" style="--h:${Math.max(1, show)}">${stack}</div>
-      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'liegt' : n + '×'}</b></div>
+      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : n + '×'}</b></div>
     </div>`;
   });
   return { html: `<aside class="tok-tray" style="--cols:${cols}">${piles.join('')}</aside>`, cols };
@@ -1533,12 +1729,12 @@ function frontHtml(g) {
   const tray = tokenTray(g);
   return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
-      <div class="fh-who"><span class="avatar">${esc(initials(A.name))}</span>Zeitstrahl von ${esc(A.name)}</div>
-      <span class="muted small">${A.timeline.length}/${g.target} Karten · ${A.tokens} Token</span>
+      <div class="fh-who">${avatarHtml(A)}${esc(A.name)}'s timeline</div>
+      <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>
     </div>
     <div class="tl-row">
       <div class="tl-col"><div class="tl-wrap">${frontTimeline(g)}</div>
-      <div class="axis"><span>älter</span><span>neuer</span></div></div>
+      <div class="axis"><span>older</span><span>newer</span></div></div>
       ${tray.html}
     </div>
     <div class="front-foot">${frontControls(g)}</div>
@@ -1563,7 +1759,7 @@ function gameView() {
   return `<main class="game">
     ${tableHtml(g)}
     ${frontHtml(g)}
-    <details class="log"><summary>Spielverlauf</summary>${g.log.map(l => `<p>${esc(l)}</p>`).join('')}</details>
+    <details class="log"><summary>Game log</summary>${g.log.map(l => `<p>${esc(l)}</p>`).join('')}</details>
   </main>`;
 }
 
@@ -1584,8 +1780,8 @@ function afterRender() {
           const aOld = aNew - ta.s * 360 / ta.n;
           const frames = [];
           for (let f = 0; f <= 14; f++) {
-            const a = (aOld + (aNew - aOld) * f / 14) * Math.PI / 180;
-            frames.push({ left: (50 + 41 * Math.cos(a)).toFixed(2) + '%', top: (50 + 38 * Math.sin(a)).toFixed(2) + '%' });
+            const p = seatAt(aOld + (aNew - aOld) * f / 14);
+            frames.push({ left: p.left, top: p.top, translate: p.translate });
           }
           el.animate(frames, opts);
         });
@@ -1664,10 +1860,10 @@ function flyClone(el, dest) {
 
 function overView() {
   const g = S.game;
-  if (!g) { S.screen = 'setup'; return setupView(); }
+  if (!g) { S.screen = 'home'; return homeView(); }
   const has = g.winner !== null && g.winner !== undefined;
-  const title = has ? `${g.players[g.winner].name} gewinnt!` : 'Spiel vorbei';
-  const sub = has ? `${g.target} Karten in der richtigen Reihenfolge – Respekt.` : 'Der Stapel ist leer.';
+  const title = has ? `${g.players[g.winner].name} wins!` : 'Game over';
+  const sub = has ? `${g.target} cards in the right order – respect.` : 'The deck is empty.';
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
   return `<main class="over">
     <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
@@ -1675,20 +1871,20 @@ function overView() {
       ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${P.color}">
         <div class="rank-side">
           <span class="rank-n">${r + 1}.</span>
-          <span class="avatar rank-av">${esc(initials(P.name))}</span>
-          <div class="rank-txt"><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">${esc(P.members)}</span>` : ''}<span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
+          ${avatarHtml(P, 'rank-av')}
+          <div class="rank-txt"><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">${esc(P.members)}</span>` : ''}<span class="muted small">${P.timeline.length} cards · ${P.tokens} token${P.tokens === 1 ? '' : 's'}</span></div>
         </div>
         <div class="mini-cards">${P.timeline.map(id => faceCard(id)).join('')}</div>
       </article>`).join('')}
     </section>
     <div class="over-actions">${NET.role === 'guest'
-      ? `<p class="muted">Der Host kann eine neue Runde starten.</p>`
-      : `<button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button>`}</div>
+      ? `<p class="muted">The host can start a new round.</p>`
+      : `<button class="primary big" data-act="again">Play again</button><button class="ghost" data-act="to-setup">Back to the room</button>`}</div>
   </main>`;
 }
 
 function modals() {
-  return U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '';
+  return seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
 }
 
 function sfxOnPhase() {
@@ -1708,10 +1904,11 @@ function render() {
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
   let view;
   if (NET.role === 'guest' && !U.netReady) view = connectingView();
+  else if (NET.role === 'local' && U.joinCode) view = joinView();
   else if (S.screen === 'game' && S.game) view = gameView();
   else if (S.screen === 'over' && S.game) view = overView();
-  else if (NET.role === 'guest') view = lobbyView();
-  else { S.screen = 'setup'; view = setupView(); }
+  else if (S.screen === 'room' || NET.role !== 'local') view = roomView();
+  else { S.screen = 'home'; view = homeView(); }
   // Fokus und Cursor im gerade benutzten Eingabefeld behalten
   const f = document.activeElement;
   const fid = f && f.id && f.tagName === 'INPUT' ? f.id : null;
@@ -1730,13 +1927,15 @@ function render() {
 
 // ---------- Start ----------
 (function init() {
-  const code = new URLSearchParams(location.search).get('raum');
-  if (code) U.netCode = code.toUpperCase().slice(0, 5);
+  const q = new URLSearchParams(location.search);
+  const code = q.get('room') || q.get('raum');
+  if (code && NET.role === 'local') U.joinCode = code.toUpperCase().slice(0, 5);
+  if (S.screen === 'setup') S.screen = 'home';
   if (NET.role !== 'local') {
     try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
   }
   render();
   if (NET.role !== 'guest' && S.game && S.screen === 'game') prepareTrack(S.game.current);
-  if (code && NET.role === 'local') { const el = $('#net-name'); if (el) el.focus(); }
+  if (U.joinCode && !PROFILE.name.trim()) { const el = $('#me-name'); if (el) el.focus(); }
 
 })();

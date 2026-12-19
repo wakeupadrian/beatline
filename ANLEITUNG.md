@@ -1,86 +1,109 @@
-# Jahrgang – das Musik-Zeitstrahl-Spiel
+# Jahrgang – the music timeline game
 
-Ein 30-Sekunden-Ausschnitt läuft, du ziehst die Karte in deine Zeitleiste und tippst Titel und Interpret. Wer zuerst 10 Karten richtig liegen hat, gewinnt. 2–8 Spieler oder Teams, ~520 Chart-Hits aus Deutschland und den USA (1976–2025).
+A 30-second preview plays, you drag the card into your timeline and type title and artist. First to 10 cards in the right order wins. 2–8 players or teams, ~520 chart hits from Germany and the USA (1976–2025).
 
-## Starten
+## Start
 
-Doppelklick auf **„Jahrgang starten.command“**. Es öffnet sich `http://127.0.0.1:8765/` im Browser.
-Das Terminal-Fenster offen lassen, solange ihr spielt.
+Double-click **“Jahrgang starten.command”**. It opens `http://127.0.0.1:8765/` in your browser.
+Keep the Terminal window open while you play.
 
-> Falls macOS beim ersten Mal meckert: Rechtsklick auf die Datei → „Öffnen“ → „Öffnen“.
+> If macOS complains the first time: right-click the file → “Open” → “Open”.
 
-## Online mit Freunden spielen
+## Start screen
 
-1. Seite öffnen: <https://wakeupadrian.github.io/hitster/>
-2. Namen eintippen → **Raum erstellen**. Du bist der Host.
-3. **Link kopieren** und an deine Freunde schicken. Die öffnen den Link, tippen ihren Namen ein und klicken **Beitreten**.
-4. Sobald alle in der Liste stehen: Einstellungen wählen und **Spiel starten**.
+- **Edit profile** (right): your name and profile picture. Click the picture to open the picker with search.
+- **Local**: opens a room on this device. Everyone plays on one screen.
+- **Online**: opens an online room right away. You are the host.
+- **Join room**: type a 5-character room code and click **Join**.
 
-Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 10 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
+## Waiting room
 
-- Kein Konto nötig. Die Züge laufen über einen kostenlosen, öffentlichen Nachrichten-Server (HiveMQ). Wer den Raum-Code kennt, könnte mitlesen – also nichts Geheimes in die Namen schreiben.
-- Seite neu geladen oder kurz offline? Einfach neu laden, man ist wieder drin.
-- Der Host muss die Seite offen lassen – er „rechnet“ das Spiel.
-- Zusätzlich kann der Host Spieler hinzufügen, die an seinem Gerät mitspielen.
-- Tipp: Nebenbei im Discord oder per FaceTime telefonieren.
+- The turntable (switched off) is in the middle, with the seats around it. Every player sits there with picture and name.
+- **Local:** tap a free seat (**+**) to add a player: picture + name → **Take a seat**. Tap a player to edit or remove them.
+- **Online:** the room code is at the top left. **Copy invite link** and send it around. Whoever opens the link only sees their profile (picture + name) and **Join room**, then takes a seat at the table. The host can also fill free seats with players who play on the host's device.
+- **Room settings** (host only): Solo or Teams, difficulty (Year or Month/Year), songs (Germany + USA, Germany, USA), cards to win, from/to year.
+- **Start game** (host only) starts the game.
 
-## So sieht der Tisch aus
+## Playing online
 
-- Alle sitzen rund um einen Spieltisch. Wer dran ist, sitzt **unten vorne**, und sein Zeitstrahl liegt groß vor allen – auf jedem Gerät gleich und gerade lesbar. Ist der Nächste dran, dreht sich der Tisch, bis er vorne sitzt.
-- In der Mitte steht der **Plattenspieler**: Antippen = Abspielen/Pause. Daneben der Kartenstapel und die Runde bzw. der Token-Timer.
-- Jede aufgedeckte Karte zeigt Cover, Jahr, Titel und Interpret. Die Rückseite ist bei allen Karten gleich.
-- Beim Aufdecken dreht sich die Karte groß in der Mitte um und fliegt dann an ihren Platz – oder zum Platz von dem, der sie sich schnappt.
-- Oben rechts schaltet ☾ / ☀ zwischen dunklem und hellem Modus um.
+Everyone plays on their own device and hears the songs there. Whoever's turn it is drags and types on their device; the others watch live and place their tokens within the 10 seconds on their own device. First token on a gap owns it.
 
-## Wie die Musik läuft
+- No account needed. Moves go through a free public message server (HiveMQ). Anyone who knows the room code could read along, so don't put anything secret in names.
+- Reloaded the page or briefly offline? Just reload and you're back in.
+- The host must keep the page open, because the host's page runs the game.
+- Tip: call each other on Discord or FaceTime while playing.
 
-- Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
-- Für die Runde Laptop oder Handy an eine Box hängen. „🔊 Ton testen“ auf der Startseite prüft, ob Sound kommt.
-- Der Song startet nach „Weiter“ von selbst und läuft in Schleife, bis aufgedeckt wird. Falls der Browser das blockiert: einfach auf den Plattenspieler tippen. „↺“ spielt den Ausschnitt nochmal von vorn.
-- Beim Einloggen kommt ein kurzer Arcade-Klang, während der Token-Timer läuft, piept es jede Sekunde (die letzten 3 Sekunden höher). Leiser wird beides mit dem Lautstärkeregler.
-- Titel und Interpret stehen nirgends, bis aufgedeckt wird.
-- Gibt es zu einem Song keinen Ausschnitt, wird er automatisch durch einen neuen ersetzt.
+## The table
 
-## Regeln
+- Everyone sits around a table. Whoever's turn it is sits **at the front**, and their timeline lies large in front of everyone, the same on every device. When the next turn starts, the table rotates.
+- The **turntable** in the middle plays the preview on a loop. Next to it are the deck and the round or token timer.
+- Every revealed card shows cover, year, title and artist. All card backs look the same.
+- ⚙ at the top right: volume for the song, the log-in sound and the timer. ☾ / ☀ switches dark and light mode.
 
-- 2–8 Spieler oder Teams (Team = gemeinsame Zeitleiste und Token). Reihenfolge wird ausgelost, dann im Uhrzeigersinn.
-- Alle starten mit **1 Token** und einer **verdeckten Startkarte**. Reihum wird jede Startkarte abgespielt – Titel und Interpret richtig eintippen = +1 Token. Dann wird sie aufgedeckt.
-- **Dein Zug:** Song hören → die verdeckte Karte, die vor dir liegt, in deinen Zeitstrahl ziehen (die Nachbarkarten rutschen zur Seite) → Titel und Interpret eintippen → **Einloggen**.
-- Titel und Interpret richtig = +1 Token, egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen. Kein Token-Limit.
-- Nach dem Einloggen haben die anderen **10 Sekunden**: einen Token aus der Ablage rechts neben dem Zeitstrahl in die Lücke ziehen, wo der Song ihrer Meinung nach hingehört (oder Token antippen, dann Lücke). Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück. Hat niemand sonst einen Token, wird sofort aufgedeckt.
-- **Aufdecken:** Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst fliegt sie raus. Gelegte Token sind immer weg.
-- Token kann man nur zum Legen benutzen (kein Überspringen, kein Kaufen).
-- Gleiches Jahr wie eine liegende Karte? Darf davor oder dahinter.
-- Wer zuerst **10 Karten** hat (Startkarte zählt mit), gewinnt.
+## Music
 
-**Wann zählt die Antwort?** Großzügig, ähnlich wie bei Krillion:
-- Groß/klein, Akzente, Satzzeichen, „The“ und Zusätze in Klammern sind egal.
-- Tippfehler gehen durch: je länger der Name, desto mehr (bis 4 Buchstaben bei sehr langen). Gleich klingende Schreibweisen zählen auch („Depesh Mode“, „Gronemeier“, „Bohemian Rapsody“). Sehr kurze Wörter (bis 4 Buchstaben) müssen genau stimmen.
-- Beim Titel reicht der Anfang („Atemlos“, „Über sieben Brücken“) oder ein großer Teil.
-- Beim Interpret reicht Vor- oder Nachname („Kylie“, „Bourani“), bei Features einer der Artists.
+- The previews (30 seconds each) come from Apple's public music search and play right in the browser. No account, no subscription, nothing to set up – just internet.
+- Connect your laptop or phone to a speaker. ⚙ → ▶ next to “Song” tests the sound.
+- The song starts by itself and loops until the reveal. If the browser blocks it, tap the turntable. “↺” plays the preview from the start.
+- Logging in plays a short arcade sound; while the token timer runs, it beeps every second (higher for the last 3 seconds).
+- Title and artist are shown nowhere until the reveal.
+- If a song has no preview, it is replaced automatically.
 
-## Songs anpassen
+## Rules
 
-Alle Songs stehen in `songs.js`, eine Zeile pro Song:
+- 2–8 players or teams (team = shared timeline and tokens). The order is drawn at random, then it goes clockwise.
+- Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
+- **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
+- Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
+- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. If nobody else has a token, the card is revealed right away.
+- **Reveal:** placed right → you keep the card. Wrong, but a token is right → its owner gets the card. Otherwise it's discarded. Placed tokens are always gone.
+- Tokens can only be used for placing.
+- Same year as a card in the timeline? It may go right before or after it.
+- **Difficulty Month/Year:** cards show month and year (e.g. “Mar 2021”) and the order has to be right down to the month; only the same month and year may go either side. Good for rounds within one decade. Only songs with a known release month are in the deck.
+- First to **10 cards** (start card counts) wins.
+
+**When does an answer count?** Generously:
+- Case, accents, punctuation, “The” and extras in brackets don't matter.
+- Typos are fine: the longer the name, the more (up to 4 letters for very long ones). Spellings that sound the same count too (“Depesh Mode”, “Gronemeier”, “Bohemian Rapsody”). Very short words (up to 4 letters) must be exact.
+- For the title, the beginning (“Atemlos”, “Über sieben Brücken”) or a large part is enough.
+- For the artist, first or last name is enough (“Kylie”, “Bourani”); with features, one of the artists.
+
+## Profile pictures
+
+The pictures come from `avatars.js`: 31 from the Pinterest board and 115 artist photos (51 artists) from Wikimedia Commons. The artist photos are freely licensed; authors and licenses are listed in `avatars/CREDITS.md` – keep that file. Search finds artists by name (accents don't matter).
+
+To add more: Put the image files in the `avatars/` folder and add one line per picture:
 
 ```js
-[1983, "Nena", "99 Luftballons", "DE"],
+{ id: 'fox', name: 'Fox', src: 'avatars/fox.png', tags: 'animal orange' },
 ```
 
-Jahr = Jahr der Erstveröffentlichung · Charts: `DE`, `US` oder `B` (beide). Einfach Zeilen hinzufügen oder löschen.
-Die Jahre stammen aus meinem Wissen, nicht aus einer Datenbank – wenn dir ein Jahr falsch vorkommt, korrigier es in der Datei.
+`id` is saved and sent online, so keep it short and don't change it later. `name` and `tags` are used for the search. Without a picture, the initials are shown.
 
-## Dateien
+## Changing songs
 
-| Datei | Inhalt |
+All songs are in `songs.js`, one line per song:
+
+```js
+[1983, "Nena", "99 Luftballons", "DE", 1],
+```
+
+Year = year of first release · Charts: `DE`, `US` or `B` (both) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
+The years come from my knowledge, not from a database – if a year looks wrong, fix it in the file.
+
+## Files
+
+| File | Contents |
 |---|---|
-| `index.html` | Seite |
-| `app.js` | Spiellogik und Oberfläche |
-| `match.js` | Prüft getippte Titel und Interpreten |
-| `music.js` | Sucht die Ausschnitte und spielt sie ab |
-| `net.js` | Online-Räume über HiveMQ |
-| `songs.js` | Songliste |
+| `index.html` | Page |
+| `app.js` | Game logic and interface |
+| `avatars.js` | Profile picture pool |
+| `match.js` | Checks typed titles and artists |
+| `music.js` | Finds the previews and plays them |
+| `net.js` | Online rooms over HiveMQ |
+| `sfx.js` | Log-in and timer sounds |
+| `songs.js` | Song list |
 | `style.css` | Design |
-| `Jahrgang starten.command` | Startet den lokalen Server |
+| `Jahrgang starten.command` | Starts the local server |
 
-Spielstand und gefundene Ausschnitte werden im Browser gespeichert (localStorage). Ins Netz gehen nur die Suchanfragen an Apple und das Laden der Ausschnitte.
+Game state, profile and found previews are saved in the browser (localStorage). Only the searches to Apple, loading the previews and online rooms use the network.

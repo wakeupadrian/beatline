@@ -1,0 +1,123 @@
+# Jahrgang – Projektdoku für Claude
+
+Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt die Karte an die richtige Stelle seines Zeitstrahls und tippt Titel und Interpret. Wer zuerst 10 Karten in richtiger Reihenfolge hat, gewinnt. Das Prinzip ist an Hitster angelehnt, Name, Regeln und Look sind eigene.
+
+- **Live:** https://wakeupadrian.github.io/hitster/ (GitHub Pages, Branch `main`, Ordner-Root)
+- **Repo:** https://github.com/wakeupadrian/hitster (öffentlich)
+- **Spieleranleitung:** `ANLEITUNG.md` (englisch, für Spieler). Diese Datei hier ist für Entwickler.
+- **Sprache:** Oberfläche komplett **englisch**. Code-Kommentare und Commit-Messages deutsch.
+
+## Arbeitsregeln (vom Projektinhaber)
+
+1. **Regeländerungen erst erklären, dann bauen.** Neue oder geänderte Spielregeln zuerst kompakt beschreiben und auf ein ausdrückliches Go warten.
+2. **„Merk dir …“** heißt: nur notieren, nicht umsetzen.
+3. **Nie ungefragt committen oder pushen.** „Erst selbst testen“ heißt: lokal lassen. Push = sofort live für alle Mitspieler.
+4. Git-Identität: `wakeupadrian` mit der noreply-Adresse `wakeupadrian@users.noreply.github.com`, nie eine private Mail. Commits enden mit der Claude-Co-Author-Zeile.
+5. **Profilbilder nie reinzoomen.** Immer das größtmögliche Quadrat nehmen und auf die Person zentrieren, sodass sie komplett zu sehen ist. Breite Gruppenfotos bekommen lieber einen dunklen Rand oben und unten, als dass jemand abgeschnitten wird.
+6. Nur frei lizenzierte Bilder (z. B. Wikimedia Commons) mit Nachweis in `avatars/CREDITS.md`, oder Bilder, die der Inhaber selbst liefert.
+
+## Technik auf einen Blick
+
+- **Reines statisches HTML/CSS/JS**, kein Build, kein Framework, keine Abhängigkeiten außer `mqtt.js` vom CDN (unpkg, mit SRI-Hash).
+- **Lokal starten:** `Jahrgang starten.command` doppelklicken, oder `python3 -m http.server 8765 --bind 127.0.0.1` im Ordner. Dann http://127.0.0.1:8765/.
+- **Musik:** iTunes Search API (`itunes.apple.com/search`), 30-s-`previewUrl` direkt im `<audio>`. Kein Konto, kein Spotify (Spotify wurde bewusst entfernt: brauchte Premium und Login).
+- **Online:** öffentlicher MQTT-Broker HiveMQ (`wss://broker.hivemq.com:8884/mqtt`), Host-autoritativ.
+- **Speicher:** alles in `localStorage`, kein Server.
+- **Cache-Busting:** In `index.html` hängt an jedem Script/CSS `?v=<Zeitstempel>`. Nach jeder Änderung hochzählen, sonst sehen Spieler (und GitHub Pages) alte Dateien:
+  ```bash
+  v=$(date +%s) && sed -i '' -E "s/\?v=[0-9]+/?v=$v/g" index.html
+  ```
+  `avatars.js` hat in den Bild-`src` ebenfalls `?v=`.
+
+## Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → match → sfx → music → mqtt (CDN) → avatars → net → app |
+| `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
+| `songs.js` | `window.SONGS`: 521 Songs |
+| `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
+| `music.js` | `window.MUSIC`: sucht Ausschnitt + Cover bei Apple, Cache in localStorage |
+| `sfx.js` | Einlogg-Sound (Arcade) und Timer-Piepen per WebAudio, senkt den Song kurz ab (Ducking) |
+| `net.js` | `window.NET`: Online-Räume über MQTT |
+| `avatars.js` | `window.AVATARS`: Profilbild-Pool |
+| `avatars/` | 256×256-JPGs + `CREDITS.md` (Lizenznachweise, muss bleiben) |
+| `style.css` | Design inkl. Dark Mode (`[data-theme=dark]`) |
+| `ANLEITUNG.md` | Spieleranleitung (englisch) |
+| `Jahrgang starten.command` | Startet den lokalen Server auf Port 8765 |
+
+## Spielregeln (so wie sie im Code umgesetzt sind)
+
+- 2–8 Spieler **oder** Teams (Team = gemeinsamer Zeitstrahl und gemeinsame Token). Reihenfolge wird zufällig gezogen, dann im Uhrzeigersinn.
+- Jeder startet mit **1 Token** und einer **verdeckten Startkarte**. Die Startkarten werden reihum gespielt: Titel + Interpret richtig = +1 Token, dann wird aufgedeckt (Phasen `start` → `start-result`).
+- **Zug** (`place`): Ausschnitt hören → verdeckte Karte in den eigenen Zeitstrahl ziehen → Titel und Interpret tippen → **Log in**.
+  - Titel **und** Interpret richtig = +1 Token, egal ob die Position stimmt. Nur der aktive Spieler kann so Token verdienen. Kein Token-Limit.
+- **Token-Phase** (`tokens`, `TIMER_MS = 10_000`): Die anderen haben 10 s, um einen Token in die Lücke zu ziehen, wo der Song ihrer Meinung nach hingehört. Pro Lücke gilt: wer zuerst kommt. Hat niemand sonst Token, wird sofort aufgedeckt.
+- **Aufdecken** (`result`): Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst Ablagestapel. **Gelegte Token sind immer weg.** Token kann man nur zum Legen benutzen.
+- Gleiches Jahr wie eine liegende Karte → darf direkt davor oder dahinter.
+- **Schwierigkeit „Month/Year“:** Karten zeigen „Mar 2021“, sortiert wird nach Jahr + Monat, nur exakt gleicher Monat darf auf beide Seiten. Nur Songs mit bekanntem Monat kommen in den Stapel.
+- **Sieg:** zuerst `target` Karten (Standard 10, Startkarte zählt).
+- **Erkennung** (`match.js`): Groß/klein, Akzente, Satzzeichen, „The“ und Klammerzusätze egal; Tippfehler je nach Länge (bis 4 Buchstaben bei langen Namen), Lautähnlichkeit; beim Titel reicht der Anfang oder ein großer Teil; beim Interpreten Vor- oder Nachname bzw. einer der Featured-Artists. Wörter bis 4 Buchstaben müssen exakt sein.
+
+## Datenformate
+
+**Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat]`
+- `Charts`: `"DE"`, `"US"` oder `"B"` (beide).
+- `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 496 von 521 haben einen Monat.
+- Die **Karten-id ist der Index in `SONGS`**. Zeilen einfügen/verschieben ändert Indizes, laufende gespeicherte Partien passen dann nicht mehr (nur ein lokales Problem, nach Neustart der Partie ok).
+- Jahre stammen ursprünglich aus Modellwissen; Monate aus der Wikipedia-Infobox (vor Wikidata, weil Wikidata-P577 oft Chart- statt Release-Daten hat). Bei Widerspruch zwischen Quellen wurde das frühere Datum genommen.
+
+**Profilbild** (`avatars.js`): `{ id, name, src, tags }`
+- `id` wird gespeichert und online verschickt → kurz halten und **nie ändern**.
+- `name` + `tags` sind durchsuchbar (Suche ignoriert Akzente).
+- Stand: 31 Bilder `p01`–`p31` (Pinterest-Pinnwand des Inhabers, mit Künstlernamen benannt) + 115 Künstlerfotos (`<slug>-<n>`, 51 Künstler, Wikimedia Commons). Für Samra und The Notorious B.I.G. gibt es keine freien Fotos.
+
+## Zustand und Architektur (`app.js`)
+
+- **`S`** = Spielzustand, gespeichert in `localStorage['jg.state.v2']` (Gäste speichern nicht).
+  - `S.screen`: `'home' | 'room' | 'game' | 'over'`
+  - `S.settings`: `{ teams, target, market: 'ALL'|'DE'|'US', difficulty: 'year'|'month', from, to, players: [{name, avatar, members, cid}] }`
+  - `S.game`: `{ teams, target, months, deck, discard, players: [{name, avatar, members, color, tokens, timeline, start, cid}], turn, startPlayer, startDone, round, phase, current, slot, guess, check, challenges: [{p, slot}], timerEnd, result, log, winner }`
+- **`U`** = reiner Oberflächenzustand (Modals, Drag, Animationen, Track-Cache), wird nicht gespeichert.
+- **Rendern:** `render()` baut die ganze Seite per `innerHTML` neu. Fokus und Textauswahl werden über Element-ids wiederhergestellt. Reihenfolge der Ansichten: Gast verbindet sich → `connectingView`, Einladungslink → `joinView`, `game` → `gameView`, `over` → `overView`, `room`/online → `roomView`, sonst `homeView`. Darüber `modals()` (Platz bearbeiten, Raumeinstellungen, Bildauswahl, Toast).
+- **Klicks:** Event-Delegation über `data-act="…"` → Objekt `ACTIONS`. Eingabefelder über `data-bind`. Aktionen in `HOST_ONLY` darf online nur der Host.
+- **Spielzüge:** `game(act, data)` → lokal/Host führt `runGame()` aus, Gast schickt per `NET.sendAction` an den Host. Jede Aktion trägt `key = phaseKey(g)`; veraltete Aktionen (jemand war schneller) werden ignoriert. `controls(p, from)` prüft, ob ein Gerät für Spieler `p` handeln darf.
+- **Reihenfolge-Logik:** `when(id)` liefert den Sortierwert (Jahr bzw. Jahr·12+Monat im Monatsmodus), `slotValid()`, `insertSorted()`, `dateLabel(id)` für die Kartenbeschriftung.
+- **Musik:** Startet automatisch und läuft in Schleife bis zum Aufdecken; blockiert der Browser Autoplay, Plattenspieler antippen. Song ohne Ausschnitt wird automatisch ersetzt.
+
+## Online-Modus (`net.js`)
+
+- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello}`. Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
+- **Host** rechnet das Spiel, abonniert `act` + `hello`, veröffentlicht den Stand als retained `state` (`publicState()`: Stapel nur als Anzahl, verdeckte Karte als `-1`, damit Gäste nichts sehen).
+- **Gast** abonniert nur `state`, schickt Züge über `act` und meldet sich mit `hello {cid, name, avatar}`.
+- `cid` = zufällige Geräte-id in `localStorage['jg.cid']`; Rolle/Raum in `jg.net`, damit Neuladen wieder in den Raum führt.
+- Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
+- Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
+
+## localStorage-Schlüssel
+
+`jg.state.v2` (Spiel), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
+
+## Testen
+
+- Es gibt keine automatischen Tests. Im Browser testen und auf Konsolenfehler achten.
+- Der Inhaber spielt selbst auf `127.0.0.1:8765`. Zum Testen lieber `http://localhost:8765/` nehmen (eigener localStorage, sein Spielstand bleibt unberührt).
+- Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`.
+- `node` ist auf dem Rechner nicht installiert; Python 3 und Swift schon.
+
+## Stand der Entwicklung (19.12.2026)
+
+**Live** (alles gepusht am 19.12.2026):
+- Tisch-Design mit Plattenspieler und Covern, Token-Ablage, Drag & Drop, Sounds, Einstellungen (⚙) mit Lautstärkereglern, großzügige Erkennung, Online-Räume.
+- Startbildschirm (Online / Local / Join room + „Edit profile“), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
+- Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
+- Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
+- Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
+
+Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
+
+**Offene Punkte / bekannte Grenzen:**
+- 25 Songs ohne Monat (13 deutsche Hits ohne genaues Datum in Wikipedia, 12 mit Single im Vorjahr des Chart-Jahrs, z. B. „Take On Me“, „Heart of Glass“).
+- Keine Profilbilder für Samra und The Notorious B.I.G.
+- Apple liefert manchmal Sampler-Cover oder findet keinen Ausschnitt (Song wird dann ersetzt).
+- Online hängt am öffentlichen HiveMQ-Broker (kein eigener Server, keine Verschlüsselung).

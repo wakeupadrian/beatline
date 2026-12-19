@@ -18,16 +18,17 @@ window.NET = (() => {
   let role = saved && saved.role || 'local';   // 'local' | 'host' | 'guest'
   let room = saved && saved.room || null;
   let name = saved && saved.name || '';
+  let avatar = saved && saved.avatar || null;
   let client = null;
   let status = 'off';                          // 'off' | 'connecting' | 'online' | 'offline'
   const H = { state: () => {}, action: () => {}, hello: () => {}, status: () => {}, connected: () => {} };
 
   const base = () => PREFIX + room;
-  const persist = () => localStorage.setItem(NET_KEY, JSON.stringify(role === 'local' ? null : { role, room, name }));
+  const persist = () => localStorage.setItem(NET_KEY, JSON.stringify(role === 'local' ? null : { role, room, name, avatar }));
   const setStatus = s => { if (s !== status) { status = s; H.status(s); } };
 
   function connect() {
-    if (typeof mqtt === 'undefined') { setStatus('offline'); throw new Error('Online-Bibliothek nicht geladen – Internet da?'); }
+    if (typeof mqtt === 'undefined') { setStatus('offline'); throw new Error('Online library not loaded – are you connected to the internet?'); }
     disconnect();
     setStatus('connecting');
     const c = mqtt.connect(BROKER, { clientId: 'jg_' + cid + '_' + rand(4, CODE_CHARS), clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 });
@@ -69,13 +70,14 @@ window.NET = (() => {
     get status() { return status; },
     on(ev, fn) { H[ev] = fn; },
     newCode: () => rand(5, CODE_CHARS),
-    host(code, myName) { role = 'host'; room = code; name = myName; persist(); connect(); },
-    join(code, myName) { role = 'guest'; room = code.toUpperCase(); name = myName; persist(); connect(); },
+    host(code, myName, av) { role = 'host'; room = code; name = myName; avatar = av || null; persist(); connect(); },
+    join(code, myName, av) { role = 'guest'; room = code.toUpperCase(); name = myName; avatar = av || null; persist(); connect(); },
+    rename(myName, av) { name = myName; avatar = av || null; persist(); },
     resume() { if (role !== 'local' && room) connect(); },
     leave() { if (role === 'host') pub('state', { closed: true }, true); setTimeout(disconnect, 300); role = 'local'; room = null; persist(); },
     publishState(obj) { pub('state', obj, true); },
     sendAction(obj) { pub('act', { ...obj, cid }); },
-    hello() { pub('hello', { cid, name }); },
-    inviteLink() { return location.origin + location.pathname + '?raum=' + room; },
+    hello() { pub('hello', { cid, name, avatar }); },
+    inviteLink() { return location.origin + location.pathname + '?room=' + room; },
   };
 })();
