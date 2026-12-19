@@ -1,6 +1,6 @@
 # Jahrgang – das Musik-Zeitstrahl-Spiel
 
-Song läuft über Spotify, du ziehst die Karte in deine Zeitleiste und tippst Titel und Interpret. Wer zuerst 10 Karten richtig liegen hat, gewinnt. 2–8 Spieler oder Teams, ~520 Chart-Hits aus Deutschland und den USA (1976–2025).
+Ein 30-Sekunden-Ausschnitt läuft, du ziehst die Karte in deine Zeitleiste und tippst Titel und Interpret. Wer zuerst 10 Karten richtig liegen hat, gewinnt. 2–8 Spieler oder Teams, ~520 Chart-Hits aus Deutschland und den USA (1976–2025).
 
 ## Starten
 
@@ -9,27 +9,13 @@ Das Terminal-Fenster offen lassen, solange ihr spielt.
 
 > Falls macOS beim ersten Mal meckert: Rechtsklick auf die Datei → „Öffnen“ → „Öffnen“.
 
-Wichtig: immer über `127.0.0.1` öffnen, **nicht** über `localhost` – sonst lehnt Spotify den Login ab.
-
-## Spotify einmalig einrichten (ca. 3 Minuten)
-
-Spotify erlaubt Fernsteuerung nur über eine eigene App-ID. Die legst du einmal an:
-
-1. Auf <https://developer.spotify.com/dashboard> mit deinem Spotify-Konto einloggen → **Create app**.
-2. Name und Beschreibung egal. Bei **Redirect URI** genau eintragen: `http://127.0.0.1:8765/`
-3. Bei den APIs **Web API** anhaken → speichern.
-4. In der App unter **Settings** die **Client ID** kopieren und auf der Jahrgang-Seite einfügen.
-5. „Mit Spotify anmelden“ klicken und zustimmen.
-6. Spotify auf Handy/PC/Box öffnen, kurz irgendwas abspielen, dann in Jahrgang oben rechts das Gerät auswählen.
-
-**Voraussetzungen:** Für eigene Spotify-Apps verlangt Spotify, dass der App-Besitzer **Spotify Premium** hat. Andere Konten (max. 5) kannst du im Dashboard unter *User Management* freischalten – musst du aber nicht, es reicht wenn ein Gerät (deins) die Musik steuert.
-
 ## Wie die Musik läuft
 
-- Die Website spielt nichts selbst ab. Sie sagt deiner Spotify-App „spiel jetzt diesen Song“.
-- Leg das Handy mit Spotify umgedreht hin, damit niemand den Titel sieht.
-- Findet Spotify einen Song nicht, wird er automatisch und kostenlos durch einen neuen ersetzt.
-- **Ohne Premium / ohne Spotify:** „Song-Info für DJ“ zeigt dem DJ Titel und Interpret – der sucht ihn dann selbst auf irgendeinem Dienst. Klappt das Fernsteuern nicht, erscheint außerdem „In Spotify öffnen“ (zeigt den Titel auf dem Handy, also nur der DJ schaut).
+- Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
+- Für die Runde Laptop oder Handy an eine Box hängen. „🔊 Ton testen“ auf der Startseite prüft, ob Sound kommt.
+- Der Song startet nach „Weiter“ von selbst. Falls der Browser das blockiert: einfach „▶ Abspielen“ drücken. „↺ Von vorn“ spielt den Ausschnitt nochmal.
+- Titel und Interpret stehen nirgends, bis aufgedeckt wird.
+- Gibt es zu einem Song keinen Ausschnitt, wird er automatisch durch einen neuen ersetzt.
 
 ## Regeln
 
@@ -63,9 +49,9 @@ Die Jahre stammen aus meinem Wissen, nicht aus einer Datenbank – wenn dir ein 
 | `index.html` | Seite |
 | `app.js` | Spiellogik und Oberfläche |
 | `match.js` | Prüft getippte Titel und Interpreten |
-| `spotify.js` | Spotify-Login, Songsuche, Fernsteuerung |
+| `music.js` | Sucht die Ausschnitte und spielt sie ab |
 | `songs.js` | Songliste |
 | `style.css` | Design |
 | `Jahrgang starten.command` | Startet den lokalen Server |
 
-Spielstand, Login und gefundene Spotify-Songs werden im Browser gespeichert (localStorage) – nichts verlässt deinen Rechner außer den Anfragen an Spotify.
+Spielstand und gefundene Ausschnitte werden im Browser gespeichert (localStorage). Ins Netz gehen nur die Suchanfragen an Apple und das Laden der Ausschnitte.

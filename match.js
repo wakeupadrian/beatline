@@ -41,7 +41,7 @@ window.MATCH = (() => {
     let x = String(s).toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     if (dropBrackets) x = x.replace(/\(.*?\)|\[.*?\]/g, ' ');
     x = x.replace(/&/g, ' and ').replace(/\bund\b/g, 'and');
-    x = x.replace(/\bfeat\.?\b.*$|\bft\.?\b.*$/, ' ').trim();
+    x = x.replace(/\bfeaturing\b.*$|\bfeat\.?\b.*$|\bft\.?\b.*$/, ' ').trim();
     x = x.replace(/^the\s+/, '');
     return x.replace(/[^a-z0-9]/g, '');
   }
@@ -70,7 +70,7 @@ window.MATCH = (() => {
     let x = String(s);
     const saved = [];
     if (protect) BANDS.forEach((b, i) => { if (x.includes(b)) { x = x.replace(b, `§${i}§`); saved.push(i); } });
-    return x.split(/\s*(?:,|&|\+|\/| feat\.? | ft\.? | x | und | and | with )\s*/i)
+    return x.split(/\s*(?:,|&|\+|\/| featuring | feat\.? | ft\.? | x | und | and | with )\s*/i)
       .map(p => p.replace(/§(\d+)§/g, (_, i) => BANDS[+i]).trim())
       .filter(Boolean);
   }

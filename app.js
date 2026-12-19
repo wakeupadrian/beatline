@@ -30,14 +30,11 @@ localStorage.removeItem('jg.state.v1');
 // Nur für die Oberfläche, wird nicht gespeichert
 const U = {
   pending: null,        // Spieler-Index, der gerade seinen Token legen will
-  peek: false,
-  spModal: false,
   rulesOpen: false,
   toast: null,
-  sp: { name: '', devices: [], loading: false, error: '' },
-  track: {},            // cardId -> 'loading' | {uri,id} | null
+  track: {},            // cardId -> 'loading' | {url} | null
   playing: false,
-  fallback: false,
+  autoplay: false,      // nächsten Song nach dem Laden direkt starten
   guess: { t: '', a: '' },
   drag: null,
   renderPending: false,
@@ -124,7 +121,7 @@ function startGame() {
 }
 
 function resetTurnUi() {
-  U.pending = null; U.peek = false; U.fallback = false; U.guess = { t: '', a: '' }; U.settle = false;
+  U.pending = null; U.guess = { t: '', a: '' }; U.settle = false;
 }
 
 function checkWinner(preferIdx) {
@@ -244,86 +241,105 @@ function nextTurn() {
   prepareTrack(g.current);
 }
 
-// ---------- Spotify-Steuerung ----------
+// ---------- Musik (Apple-Ausschnitte im Browser) ----------
 async function prepareTrack(id) {
-  if (id === null || id === undefined || !SP.isLoggedIn()) return;
-  if (U.track[id] !== undefined) return;
+  if (id === null || id === undefined) return;
+  if (U.track[id] !== undefined && U.track[id] !== 'loading') { maybeAutoplay(id); return; }
+  if (U.track[id] === 'loading') return;
   U.track[id] = 'loading';
   render();
   try {
     const c = card(id);
-    U.track[id] = await SP.resolve(c.a, c.t);
+    U.track[id] = await MUSIC.resolve(c.a, c.t);
   } catch (e) {
     delete U.track[id];
-    toast('Spotify-Suche fehlgeschlagen: ' + e.message, 'error');
+    U.autoplay = false;
+    toast('Musiksuche fehlgeschlagen: ' + e.message + ' – Internet da?', 'error');
+    render();
     return;
   }
   const g = S.game;
   if (g && g.current === id && U.track[id] === null && (g.phase === 'place' || g.phase === 'start') && g.slot === null) {
-    // Song nicht auf Spotify gefunden: kostenlos durch einen neuen ersetzen
+    // Kein Ausschnitt gefunden: kostenlos durch einen neuen Song ersetzen
     g.discard.push(id);
     g.current = draw(g);
     if (g.phase === 'start') g.players[g.turn].start = g.current;
-    toast('Ein Song war auf Spotify nicht auffindbar und wurde ersetzt.');
+    toast('Zu einem Song gab es keinen Ausschnitt – er wurde ersetzt.');
     render();
     prepareTrack(g.current);
     return;
   }
+  if (U.track[id]) MUSIC.preload(U.track[id].url);
+  maybeAutoplay(id);
   render();
 }
 
-async function playCurrent() {
+function maybeAutoplay(id) {
+  const g = S.game;
+  if (!U.autoplay || !g || g.current !== id || !U.track[id]) return;
+  U.autoplay = false;
+  playCurrent(true, true);
+}
+
+async function playCurrent(fromStart, quiet) {
   const g = S.game;
   if (!g || g.current === null) return;
-  if (!SP.isLoggedIn()) { toast('Nicht mit Spotify verbunden. Verbinde dich oben rechts – oder nutze „Song-Info für DJ“.', 'error'); return; }
   let t = U.track[g.current];
   if (t === undefined || t === 'loading') {
-    try { t = U.track[g.current] = await SP.resolve(card(g.current).a, card(g.current).t); }
-    catch (e) { toast('Spotify-Suche fehlgeschlagen: ' + e.message, 'error'); return; }
+    try { t = U.track[g.current] = await MUSIC.resolve(card(g.current).a, card(g.current).t); }
+    catch (e) { toast('Musiksuche fehlgeschlagen: ' + e.message, 'error'); return; }
   }
   if (!t) { prepareTrack(g.current); return; }
   try {
-    await SP.play(t.uri);
-    U.playing = true; U.fallback = false;
-    render();
+    await MUSIC.play(t.url, fromStart);
   } catch (e) {
-    if (e.reason === 'PREMIUM_REQUIRED' || e.status === 403) {
-      U.fallback = true;
-      toast('Fernsteuern braucht Spotify Premium. Nutze „In Spotify öffnen“ (nur der DJ schaut aufs Handy).', 'error');
-    } else if (e.reason === 'NO_ACTIVE_DEVICE' || e.status === 404) {
-      toast('Kein aktives Spotify-Gerät. Öffne Spotify auf Handy/PC, spiel kurz irgendwas an und wähle das Gerät oben rechts.', 'error');
-      U.spModal = true; loadSpotifyInfo();
-    } else {
-      toast('Abspielen fehlgeschlagen: ' + e.message, 'error');
-    }
-    render();
+    // Browser blockiert automatisches Abspielen ohne Klick – dann einfach den Knopf drücken
+    if (!quiet) toast('Abspielen fehlgeschlagen: ' + e.message, 'error');
   }
 }
 
-async function stopMusic() {
-  if (!U.playing) return;
-  U.playing = false;
-  try { await SP.pause(); } catch { /* egal */ }
-  render();
+const VOL_KEY = 'jg.volume';
+let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
+MUSIC.setVolume(volume);
+
+function volumeSlider() {
+  const pct = Math.round(volume * 100);
+  const icon = pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
+  return `<label class="vol" title="Lautstärke">
+    <button type="button" class="vol-icon" data-act="mute" aria-label="Stumm schalten">${icon}</button>
+    <input id="vol" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Lautstärke">
+    <span class="vol-num">${pct}</span>
+  </label>`;
 }
 
-async function loadSpotifyInfo() {
-  if (!SP.isLoggedIn()) return;
-  U.sp.loading = true; U.sp.error = ''; render();
-  try {
-    const [me, devs] = await Promise.all([SP.me().catch(() => null), SP.devices()]);
-    U.sp.name = (me && (me.display_name || me.id)) || 'verbunden';
-    U.sp.devices = devs;
-    if (!SP.getDevice() || !devs.some(d => d.id === SP.getDevice())) {
-      const active = devs.find(d => d.is_active) || devs[0];
-      SP.setDevice(active ? active.id : '');
-    }
-  } catch (e) {
-    U.sp.error = e.message;
+function setVolume(v, live) {
+  volume = Math.max(0, Math.min(1, v));
+  if (volume > 0) U.lastVolume = volume;
+  MUSIC.setVolume(volume);
+  localStorage.setItem(VOL_KEY, String(volume));
+  if (live) {
+    // ohne kompletten Neuaufbau, damit der Regler beim Ziehen nicht springt
+    document.querySelectorAll('.vol').forEach(el => {
+      const pct = Math.round(volume * 100);
+      const inp = el.querySelector('input'); if (inp && document.activeElement !== inp) inp.value = pct;
+      if (inp) inp.style.setProperty('--v', pct + '%');
+      el.querySelector('.vol-num').textContent = pct;
+      el.querySelector('.vol-icon').textContent = pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
+    });
   }
-  U.sp.loading = false;
-  render();
 }
+
+function stopMusic() {
+  MUSIC.stop();
+}
+
+MUSIC.onChange(() => {
+  const st = MUSIC.state();
+  if (st.playing !== U.playing) { U.playing = st.playing; render(); }
+  const bar = $('#play-bar'), tm = $('#play-time');
+  if (bar) bar.style.width = Math.min(100, st.time / st.duration * 100) + '%';
+  if (tm) tm.textContent = Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s';
+});
 
 // ---------- Aktionen ----------
 const ACTIONS = {
@@ -342,47 +358,33 @@ const ACTIONS = {
     });
   },
   'set-market'(el) { S.settings.market = el.dataset.v; },
-  'start'() { startGame(); },
+  'start'() { U.autoplay = true; startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
 
-  // Spotify
-  'sp-save-id'() {
-    const v = ($('#sp-client') || {}).value || '';
-    if (!/^[0-9a-f]{32}$/i.test(v.trim())) { toast('Die Client-ID hat 32 Zeichen (Zahlen und Buchstaben a–f).', 'error'); return; }
-    SP.setClientId(v); toast('Client-ID gespeichert. Jetzt mit Spotify verbinden.');
+  // Musik
+  'play'() {
+    const st = MUSIC.state();
+    const t = S.game && U.track[S.game.current];
+    const resume = t && st.src === t.url && st.time > 0 && st.time < st.duration - 0.3;
+    playCurrent(!resume);
   },
-  'sp-change-id'() { SP.setClientId(''); SP.logout(); },
-  async 'sp-login'() { try { await SP.login(); } catch (e) { toast(e.message, 'error'); } },
-  'sp-logout'() { SP.logout(); U.sp = { name: '', devices: [], loading: false, error: '' }; U.track = {}; },
-  'sp-open'() { U.spModal = true; loadSpotifyInfo(); },
-  'sp-close'() { U.spModal = false; },
-  'sp-refresh'() { loadSpotifyInfo(); },
-  'sp-device'(el) { SP.setDevice(el.dataset.id); toast('Gerät gewählt: ' + el.dataset.name); },
-  async 'sp-test'() {
+  'replay'() { playCurrent(true); },
+  'mute'() { setVolume(volume > 0 ? 0 : (U.lastVolume || 0.8)); },
+  'pause'() { MUSIC.pause(); },
+  async 'sound-test'() {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
-      const t = await SP.resolve(SONGS[id][1], SONGS[id][2]);
+      const t = await MUSIC.resolve(SONGS[id][1], SONGS[id][2]);
       if (!t) { toast('Testsong nicht gefunden.', 'error'); return; }
-      await SP.play(t.uri);
-      toast('Läuft? Dann passt alles. (Pausiert in 5 Sekunden)');
-      setTimeout(() => SP.pause().catch(() => {}), 5000);
-    } catch (e) {
-      toast(e.reason === 'PREMIUM_REQUIRED' ? 'Fernsteuern braucht Spotify Premium.' : 'Test fehlgeschlagen: ' + e.message, 'error');
-    }
+      await MUSIC.play(t.url, true);
+      toast('Hörst du was? Dann passt alles. (Stoppt in 5 Sekunden)');
+      setTimeout(() => { if (!S.game) MUSIC.stop(); }, 5000);
+    } catch (e) { toast('Test fehlgeschlagen: ' + e.message, 'error'); }
   },
-
-  // Musik
-  'play'() { playCurrent(); },
-  'pause'() { stopMusic(); },
-  'open-link'() {
-    const t = U.track[S.game.current];
-    if (t && t.id) window.open('spotify:track:' + t.id, '_blank');
-  },
-  'peek'() { U.peek = !U.peek; },
 
   // Startrunde
   'login-start'() { loginStart(); },
-  'next-start'() { nextAfterStart(); },
+  'next-start'() { U.autoplay = true; nextAfterStart(); },
 
   // Zug
   'slot'(el) {
@@ -407,13 +409,13 @@ const ACTIONS = {
     if (idx >= 0) { g.challenges.splice(idx, 1); g.players[p].tokens++; }
   },
   'reveal-now'() { reveal(); },
-  'next'() { nextTurn(); },
+  'next'() { U.autoplay = true; nextTurn(); },
 
   'quit'() {
     if (!confirm('Spiel wirklich beenden?')) return;
     stopMusic(); S.game = null; S.screen = 'setup';
   },
-  'again'() { stopMusic(); startGame(); },
+  'again'() { stopMusic(); U.autoplay = true; startGame(); },
   'to-setup'() { stopMusic(); S.game = null; S.screen = 'setup'; },
 };
 
@@ -446,6 +448,7 @@ document.addEventListener('input', e => {
   else if (b === 'pmembers') { S.settings.players[+el.dataset.i].members = el.value; save(); }
   else if (b === 'guess-t') U.guess.t = el.value;
   else if (b === 'guess-a') U.guess.a = el.value;
+  else if (b === 'volume') setVolume(+el.value / 100, true);
 });
 document.addEventListener('change', e => {
   const el = e.target, b = el.dataset.bind;
@@ -456,7 +459,6 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && (U.spModal || U.peek)) { U.spModal = false; U.peek = false; render(); }
   if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
     const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
     if (btn && !btn.disabled) btn.click();
@@ -620,53 +622,19 @@ function vinylSvg(size, spin) {
 }
 
 function header() {
-  const logged = SP.isLoggedIn();
-  const chip = logged
-    ? `<button class="sp-chip on" data-act="sp-open"><span class="sp-led"></span>Spotify${U.sp.name ? ': ' + esc(U.sp.name) : ''}</button>`
-    : `<button class="sp-chip" data-act="sp-open"><span class="sp-led"></span>Spotify verbinden</button>`;
   const quit = S.screen === 'game' ? `<button class="ghost small" data-act="quit">Spiel beenden</button>` : '';
   return `<header class="top">
     <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
-    <div class="top-right">${quit}${chip}</div>
+    <div class="top-right">${quit}</div>
   </header>`;
 }
 
-function spPanel() {
-  const cid = SP.getClientId();
-  const uri = SP.redirectUri();
-  if (!cid) {
-    return `<div class="sp-panel">
-      <h3>Spotify verbinden</h3>
-      <p class="muted">Die Songs laufen über deine Spotify-App (Handy, PC oder Box) – die Website steuert sie nur fern. Dafür braucht es einmalig eine eigene, kostenlose Spotify-App-ID:</p>
-      <ol class="steps">
-        <li>Auf <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> mit deinem Spotify-Konto einloggen und <b>Create app</b> klicken.</li>
-        <li>Name und Beschreibung frei wählen. Bei <b>Redirect URI</b> genau das hier eintragen:<br><code class="copy">${esc(uri)}</code></li>
-        <li>Bei „Which API/SDKs are you planning to use?“ <b>Web API</b> anhaken, speichern.</li>
-        <li>In den App-Einstellungen die <b>Client ID</b> kopieren und hier einfügen:</li>
-      </ol>
-      <div class="row"><input id="sp-client" placeholder="Client ID (32 Zeichen)" autocomplete="off" spellcheck="false"><button data-act="sp-save-id">Speichern</button></div>
-      <p class="muted small">Hinweis: Fernsteuern geht nur mit Spotify Premium. Ohne Premium kannst du trotzdem spielen – dann öffnet der DJ die Songs per Link oder schaut die Song-Info an.</p>
-    </div>`;
-  }
-  if (!SP.isLoggedIn()) {
-    return `<div class="sp-panel">
-      <h3>Spotify verbinden</h3>
-      <p class="muted">Client-ID ist gespeichert. Jetzt einmal mit deinem Spotify-Konto anmelden.</p>
-      <div class="row"><button class="primary sp-btn" data-act="sp-login">Mit Spotify anmelden</button><button class="ghost small" data-act="sp-change-id">Client-ID ändern</button></div>
-      <p class="muted small">Die Seite muss über <code>${esc(uri)}</code> geöffnet sein (nicht „localhost“), sonst lehnt Spotify den Login ab.</p>
-    </div>`;
-  }
-  const dev = SP.getDevice();
-  const devs = U.sp.devices.length
-    ? U.sp.devices.map(d => `<button class="device ${d.id === dev ? 'sel' : ''}" data-act="sp-device" data-id="${esc(d.id)}" data-name="${esc(d.name)}">
-        <b>${esc(d.name)}</b><span>${esc(d.type)}${d.is_active ? ' · aktiv' : ''}</span></button>`).join('')
-    : `<p class="muted small">${U.sp.loading ? 'Lade Geräte …' : 'Kein Gerät gefunden. Öffne Spotify auf deinem Handy oder PC, spiel kurz irgendwas an und klick auf „Aktualisieren“.'}</p>`;
+function soundPanel() {
   return `<div class="sp-panel">
-    <h3>Spotify ist verbunden${U.sp.name ? ' – ' + esc(U.sp.name) : ''}</h3>
-    ${U.sp.error ? `<p class="err small">${esc(U.sp.error)}</p>` : ''}
-    <p class="muted small">Auf welchem Gerät sollen die Songs laufen?</p>
-    <div class="devices">${devs}</div>
-    <div class="row"><button class="ghost small" data-act="sp-refresh">Aktualisieren</button><button class="ghost small" data-act="sp-test">Test abspielen</button><button class="ghost small" data-act="sp-logout">Abmelden</button></div>
+    <h3>Musik</h3>
+    <p class="muted">Die Songs laufen direkt hier im Browser – je 30 Sekunden, meist der bekannteste Teil. Kein Konto, kein Abo, nichts einzurichten.</p>
+    <p class="muted small">Für die Runde einfach Laptop oder Handy an eine Box hängen. Titel und Interpret werden nirgends angezeigt, bis aufgedeckt wird.</p>
+    <div class="row"><button data-act="sound-test">🔊 Ton testen</button>${volumeSlider()}</div>
   </div>`;
 }
 
@@ -694,7 +662,7 @@ function setupView() {
     </section>
 
     <div class="setup-grid">
-      <section class="panel">${spPanel()}</section>
+      <section class="panel">${soundPanel()}</section>
 
       <section class="panel">
         <h3>Spiel einstellen</h3>
@@ -745,11 +713,10 @@ function rulesHtml() {
 }
 
 function trackStatus(g) {
-  if (!SP.isLoggedIn()) return `<span class="tstat off">Spotify nicht verbunden</span>`;
   const t = U.track[g.current];
-  if (t === 'loading' || t === undefined) return `<span class="tstat">Song wird gesucht …</span>`;
+  if (t === 'loading' || t === undefined) return `<span class="tstat">Ausschnitt wird gesucht …</span>`;
   if (t === null) return `<span class="tstat off">Nicht gefunden</span>`;
-  return `<span class="tstat ok">Song bereit</span>`;
+  return `<span class="tstat ok">Bereit</span>`;
 }
 
 function cardInner(c) {
@@ -769,8 +736,11 @@ function scoreboard(g) {
 function djDeck(g) {
   const A = g.players[g.turn];
   const canPlay = g.phase === 'start' || g.phase === 'place' || g.phase === 'tokens';
+  const ready = U.track[g.current] && U.track[g.current] !== 'loading';
+  const st = MUSIC.state();
   const t = U.track[g.current];
-  const canLink = t && t.id;
+  const mine = t && t.url && st.src === t.url;
+  const pct = mine ? Math.min(100, st.time / st.duration * 100) : 0;
   const title = g.phase === 'start' || g.phase === 'start-result'
     ? `Startrunde ${g.startDone + 1}/${g.players.length}: Startkarte von ${esc(A.name)}`
     : `${esc(A.name)} ist dran`;
@@ -781,11 +751,12 @@ function djDeck(g) {
       <div class="deck-btns">
         ${U.playing
           ? `<button class="primary" data-act="pause">❚❚ Pause</button>`
-          : `<button class="primary" data-act="play" ${canPlay ? '' : 'disabled'}>▶ Song abspielen</button>`}
-        ${U.fallback && canLink ? `<button data-act="open-link" title="Öffnet den Song in der Spotify-App – dort steht der Titel, also nur der DJ schaut hin">In Spotify öffnen</button>` : ''}
-        <button class="ghost" data-act="peek" title="Zeigt Interpret und Titel – nur für den DJ">Song-Info für DJ</button>
+          : `<button class="primary" data-act="play" ${canPlay && ready ? '' : 'disabled'}>▶ Abspielen</button>`}
+        <button class="ghost" data-act="replay" ${canPlay && ready ? '' : 'disabled'}>↺ Von vorn</button>
+        ${volumeSlider()}
       </div>
-      <div class="deck-meta">${trackStatus(g)} · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${g.deck.length} Karten im Stapel</div>
+      <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
+      <div class="deck-meta">${trackStatus(g)} · <span id="play-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s' : '0 / 30 s'}</span> · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${g.deck.length} Karten im Stapel</div>
     </div>
   </div>`;
 }
@@ -962,20 +933,7 @@ function overView() {
 }
 
 function modals() {
-  let html = '';
-  if (U.spModal) {
-    html += `<div class="modal-bg" data-act="sp-close"></div><div class="modal">${spPanel()}<div class="row right"><button data-act="sp-close">Schließen</button></div></div>`;
-  }
-  if (U.peek && S.game && S.game.current !== null) {
-    const c = card(S.game.current);
-    html += `<div class="modal-bg" data-act="peek"></div><div class="modal peek">
-      <p class="muted small">Nur für den DJ – nicht den anderen zeigen!</p>
-      <div class="peek-t">${esc(c.t)}</div><div class="peek-a">${esc(c.a)}</div>
-      <p class="muted small">Ohne Spotify-Fernsteuerung: Song auf irgendeinem Dienst suchen und abspielen.</p>
-      <div class="row right"><button data-act="peek">Verstecken</button></div></div>`;
-  }
-  if (U.toast) html += `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>`;
-  return html;
+  return U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '';
 }
 
 function render() {
@@ -998,15 +956,8 @@ function render() {
 }
 
 // ---------- Start ----------
-(async function init() {
+(function init() {
   render();
-  try {
-    const err = await SP.handleRedirect();
-    if (err) toast(err, 'error');
-  } catch (e) { toast('Spotify-Login fehlgeschlagen: ' + e.message, 'error'); }
-  if (SP.isLoggedIn()) {
-    loadSpotifyInfo();
-    if (S.game && S.screen === 'game') prepareTrack(S.game.current);
-  }
-  render();
+  if (S.game && S.screen === 'game') prepareTrack(S.game.current);
+
 })();
