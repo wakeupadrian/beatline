@@ -9,6 +9,21 @@ Das Terminal-Fenster offen lassen, solange ihr spielt.
 
 > Falls macOS beim ersten Mal meckert: Rechtsklick auf die Datei → „Öffnen“ → „Öffnen“.
 
+## Online mit Freunden spielen
+
+1. Seite öffnen: <https://wakeupadrian.github.io/hitster/>
+2. Namen eintippen → **Raum erstellen**. Du bist der Host.
+3. **Link kopieren** und an deine Freunde schicken. Die öffnen den Link, tippen ihren Namen ein und klicken **Beitreten**.
+4. Sobald alle in der Liste stehen: Einstellungen wählen und **Spiel starten**.
+
+Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 10 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
+
+- Kein Konto nötig. Die Züge laufen über einen kostenlosen, öffentlichen Nachrichten-Server (HiveMQ). Wer den Raum-Code kennt, könnte mitlesen – also nichts Geheimes in die Namen schreiben.
+- Seite neu geladen oder kurz offline? Einfach neu laden, man ist wieder drin.
+- Der Host muss die Seite offen lassen – er „rechnet“ das Spiel.
+- Zusätzlich kann der Host Spieler hinzufügen, die an seinem Gerät mitspielen.
+- Tipp: Nebenbei im Discord oder per FaceTime telefonieren.
+
 ## Wie die Musik läuft
 
 - Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
@@ -50,6 +65,7 @@ Die Jahre stammen aus meinem Wissen, nicht aus einer Datenbank – wenn dir ein 
 | `app.js` | Spiellogik und Oberfläche |
 | `match.js` | Prüft getippte Titel und Interpreten |
 | `music.js` | Sucht die Ausschnitte und spielt sie ab |
+| `net.js` | Online-Räume über HiveMQ |
 | `songs.js` | Songliste |
 | `style.css` | Design |
 | `Jahrgang starten.command` | Startet den lokalen Server |

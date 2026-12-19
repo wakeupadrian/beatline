@@ -346,3 +346,26 @@ button.slot.chal { cursor: pointer; }
 .vol input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); }
 .deck .vol-num { color: #f3ece0; }
 .deck .vol-icon { filter: grayscale(1) brightness(2.4); }
+
+/* ===== Online ===== */
+.panel.online { margin-bottom: 18px; }
+.panel.online.on { border-color: var(--accent); }
+.online-grid { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+.online-grid .lbl { flex: 1 1 200px; margin: 0; }
+.online-grid .lbl input { width: 100%; margin-top: 4px; }
+.online-btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.code-in { width: 96px; text-transform: uppercase; letter-spacing: .18em; font-weight: 800; text-align: center; }
+.room-code { font-family: var(--display); letter-spacing: .12em; color: var(--accent-ink); }
+.room-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 99px; border: 1.5px solid var(--line); vertical-align: middle; font-family: inherit; letter-spacing: 0; color: var(--ink-2); }
+.top-right .room-chip { margin-right: 8px; }
+.net-dot { width: 8px; height: 8px; border-radius: 50%; background: #b9b0a2; }
+.room-chip.online .net-dot { background: #2f8f5b; box-shadow: 0 0 0 3px rgba(47,143,91,.2); }
+.room-chip.connecting .net-dot { background: #e8b10c; animation: blink 1s infinite; }
+.room-chip.offline .net-dot { background: var(--bad); }
+@keyframes blink { 50% { opacity: .3; } }
+code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
+.tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 99px; background: rgba(0,0,0,.07); color: var(--ink-2); align-self: center; }
+.prow .tag { margin-top: 9px; }
+.tok-btn.static { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 99px; border: 2px dashed var(--pc); font-weight: 700; opacity: .8; }
+.tok-btn.static.done { border-style: solid; background: var(--pc); color: #fff; }
+p.center { text-align: center; }

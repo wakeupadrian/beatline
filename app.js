@@ -34,14 +34,21 @@ const U = {
   toast: null,
   track: {},            // cardId -> 'loading' | {url} | null
   playing: false,
-  autoplay: false,      // nächsten Song nach dem Laden direkt starten
+  autoKey: null,        // welcher Song zuletzt automatisch gestartet wurde
+  netName: localStorage.getItem('jg.name') || '',
+  netCode: '',
+  netReady: false,      // Gast: erster Stand vom Host angekommen
+  notice: null,         // Host: Fehlermeldung für einen Gast
+  seenNotice: undefined,
+  lastSig: null,
   guess: { t: '', a: '' },
   drag: null,
   renderPending: false,
   settle: false,        // kleine Einrast-Animation nach dem Ablegen
 };
 
-function save() { localStorage.setItem(STORE, JSON.stringify(S)); }
+function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
+function loadLocal() { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } }
 
 function toast(msg, kind = 'info') {
   U.toast = { msg, kind, at: Date.now() };
@@ -88,10 +95,24 @@ function log(msg) {
   g.log = g.log.slice(0, 50);
 }
 
+const phaseKey = g => `${g.round}|${g.turn}|${g.startDone}|${g.phase}`;
+const deckCount = g => typeof g.deck === 'number' ? g.deck : g.deck.length;
+const HIDDEN = ['start', 'place', 'tokens'];
+
+// Darf dieses Gerät (bzw. der Absender `from`) für Spieler p handeln?
+function controls(p, from = NET.cid) {
+  const list = S.game ? S.game.players : S.settings.players;
+  const P = list[p];
+  if (!P) return false;
+  if (NET.role === 'local') return true;
+  if (NET.role === 'host' && from === NET.cid) return !P.cid || P.cid === NET.cid;
+  return !!P.cid && P.cid === from;
+}
+
 function startGame() {
   const st = S.settings;
   const n = st.players.length;
-  if (n < 2) { toast('Mindestens 2 ' + (st.teams ? 'Teams' : 'Spieler') + '.', 'error'); return; }
+  if (n < 2) { toast(NET.role === 'host' ? 'Warte, bis mindestens ein Freund beigetreten ist.' : 'Mindestens 2 ' + (st.teams ? 'Teams' : 'Spieler') + '.', 'error'); return; }
   const pool = shuffle(poolFor(st));
   if (pool.length < n * (st.target + 4)) { toast('Zu wenige Songs für diese Auswahl – Zeitraum oder Charts erweitern.', 'error'); return; }
 
@@ -104,7 +125,7 @@ function startGame() {
   st.players.forEach((p, i) => g.players.push({
     name: (p.name || '').trim() || (st.teams ? 'Team ' : 'Spieler ') + (i + 1),
     members: st.teams ? (p.members || '').trim() : '',
-    color: COLORS[i % COLORS.length], tokens: 1, timeline: [], start: null,
+    color: COLORS[i % COLORS.length], tokens: 1, timeline: [], start: null, cid: p.cid || null,
   }));
   g.players.forEach(P => { P.start = draw(g); });
   g.startPlayer = Math.floor(Math.random() * n);
@@ -134,10 +155,10 @@ function checkWinner(preferIdx) {
 }
 
 // Startrunde: Startkarte hören, raten, aufdecken
-function loginStart() {
+function loginStart(guess) {
   const g = S.game, P = g.players[g.turn];
   const c = card(g.current);
-  g.guess = { t: U.guess.t.trim(), a: U.guess.a.trim() };
+  g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
   P.timeline.push(g.current);
   const lines = [];
@@ -169,11 +190,11 @@ function nextAfterStart() {
 }
 
 // Normaler Zug: Position + Titel + Interpret einloggen
-function loginPlace() {
+function loginPlace(guess) {
   const g = S.game;
-  if (g.slot === null) { toast('Zieh die Karte erst in deine Zeitleiste.', 'error'); return; }
+  if (g.slot === null) return 'Zieh die Karte erst in deine Zeitleiste.';
   const c = card(g.current);
-  g.guess = { t: U.guess.t.trim(), a: U.guess.a.trim() };
+  g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
   g.challenges = [];
   const anyone = g.players.some((P, i) => i !== g.turn && P.tokens > 0);
@@ -183,6 +204,7 @@ function loginPlace() {
   } else {
     reveal();
   }
+  return null;
 }
 
 function reveal() {
@@ -253,7 +275,6 @@ async function prepareTrack(id) {
     U.track[id] = await MUSIC.resolve(c.a, c.t);
   } catch (e) {
     delete U.track[id];
-    U.autoplay = false;
     toast('Musiksuche fehlgeschlagen: ' + e.message + ' – Internet da?', 'error');
     render();
     return;
@@ -276,14 +297,31 @@ async function prepareTrack(id) {
 
 function maybeAutoplay(id) {
   const g = S.game;
-  if (!U.autoplay || !g || g.current !== id || !U.track[id]) return;
-  U.autoplay = false;
+  if (!g || g.current !== id || !U.track[id] || U.track[id] === 'loading') return;
+  if (g.phase !== 'start' && g.phase !== 'place') return;
+  const k = phaseKey(g) + '|' + id;
+  if (U.autoKey === k) return;
+  U.autoKey = k;
   playCurrent(true, true);
+}
+
+// Song der aktuellen Karte: beim Gast kommt nur die Adresse vom Host, nicht der Titel
+function curTrack(g) {
+  if (NET.role !== 'guest') return U.track[g.current];
+  if (g.trackState === 'ok') return { url: g.trackUrl };
+  if (g.trackState === 'none') return null;
+  return g.trackState === 'loading' ? 'loading' : undefined;
 }
 
 async function playCurrent(fromStart, quiet) {
   const g = S.game;
   if (!g || g.current === null) return;
+  if (NET.role === 'guest') {
+    const gt = curTrack(g);
+    if (!gt || gt === 'loading') return;
+    try { await MUSIC.play(gt.url, fromStart); } catch (e) { if (!quiet) toast('Abspielen fehlgeschlagen: ' + e.message, 'error'); }
+    return;
+  }
   let t = U.track[g.current];
   if (t === undefined || t === 'loading') {
     try { t = U.track[g.current] = await MUSIC.resolve(card(g.current).a, card(g.current).t); }
@@ -348,7 +386,11 @@ const ACTIONS = {
     const st = S.settings;
     if (st.players.length < 8) st.players.push({ name: (st.teams ? 'Team ' : 'Spieler ') + (st.players.length + 1), members: '' });
   },
-  'remove-player'(el) { const i = +el.dataset.i; if (S.settings.players.length > 2) S.settings.players.splice(i, 1); },
+  'remove-player'(el) {
+    const st = S.settings, i = +el.dataset.i, p = st.players[i];
+    if (!p) return;
+    if (NET.role === 'host' ? st.players.length > 1 && p.cid !== NET.cid : st.players.length > 2) st.players.splice(i, 1);
+  },
   'set-teams'(el) {
     const st = S.settings, teams = el.dataset.v === '1';
     if (st.teams === teams) return;
@@ -358,13 +400,13 @@ const ACTIONS = {
     });
   },
   'set-market'(el) { S.settings.market = el.dataset.v; },
-  'start'() { U.autoplay = true; startGame(); },
+  'start'() { startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
 
   // Musik
   'play'() {
     const st = MUSIC.state();
-    const t = S.game && U.track[S.game.current];
+    const t = S.game && curTrack(S.game);
     const resume = t && st.src === t.url && st.time > 0 && st.time < st.duration - 0.3;
     playCurrent(!resume);
   },
@@ -383,19 +425,19 @@ const ACTIONS = {
   },
 
   // Startrunde
-  'login-start'() { loginStart(); },
-  'next-start'() { U.autoplay = true; nextAfterStart(); },
+  'login-start'() { game('login-start', { t: U.guess.t, a: U.guess.a }); },
+  'next-start'() { game('next-start'); },
 
   // Zug
   'slot'(el) {
     const g = S.game, i = +el.dataset.i;
-    if (g.phase === 'place') { g.slot = i; U.settle = true; return; }
-    if (g.phase === 'tokens' && U.pending !== null) placeToken(U.pending, i);
+    if (g.phase === 'place') { game('slot', { i }); return; }
+    if (g.phase === 'tokens' && U.pending !== null) { const p = U.pending; U.pending = null; game('token', { p, i }); }
   },
-  'login'() { loginPlace(); },
+  'login'() { game('login', { t: U.guess.t, a: U.guess.a }); },
   'token-select'(el) {
     const g = S.game, p = +el.dataset.p;
-    if (g.phase !== 'tokens' || g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
+    if (g.phase !== 'tokens' || !controls(p) || g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
     U.pending = U.pending === p ? null : p;
   },
   'token-withdraw'(el) {
@@ -405,31 +447,119 @@ const ACTIONS = {
       toast(`Die Lücke gehört schon ${g.players[p].name} – nimm eine andere oder zieh zurück.`, 'error');
       return;
     }
-    const idx = g.challenges.findIndex(c => c.p === p);
-    if (idx >= 0) { g.challenges.splice(idx, 1); g.players[p].tokens++; }
+    if (controls(p)) game('withdraw', { p });
   },
-  'reveal-now'() { reveal(); },
-  'next'() { U.autoplay = true; nextTurn(); },
+  'reveal-now'() { game('reveal'); },
+  'next'() { game('next'); },
 
   'quit'() {
-    if (!confirm('Spiel wirklich beenden?')) return;
+    if (!confirm(NET.role === 'host' ? 'Spiel für alle beenden?' : 'Spiel wirklich beenden?')) return;
     stopMusic(); S.game = null; S.screen = 'setup';
   },
-  'again'() { stopMusic(); U.autoplay = true; startGame(); },
+  'again'() { stopMusic(); startGame(); },
   'to-setup'() { stopMusic(); S.game = null; S.screen = 'setup'; },
+
+  // Online
+  'room-create'() {
+    const name = (U.netName || '').trim();
+    if (!name) { toast('Gib erst deinen Namen ein.', 'error'); $('#net-name') && $('#net-name').focus(); return; }
+    S.game = null; S.screen = 'setup';
+    S.settings.players = [{ name, members: '', cid: NET.cid }];
+    U.lastSig = null; U.notice = null;
+    try { NET.host(NET.newCode(), name); } catch (e) { toast(e.message, 'error'); }
+  },
+  'room-join'() {
+    const name = (U.netName || '').trim();
+    const code = (U.netCode || '').trim().toUpperCase();
+    if (!name) { toast('Gib erst deinen Namen ein.', 'error'); return; }
+    if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Der Raum-Code hat 5 Zeichen.', 'error'); return; }
+    stopMusic();
+    U.netReady = false; U.seenNotice = undefined; U.autoKey = null;
+    try { NET.join(code, name); } catch (e) { toast(e.message, 'error'); }
+  },
+  'leave-room'() {
+    if (NET.role === 'host' && S.game && S.screen === 'game' && !confirm('Raum schließen? Das Spiel endet für alle.')) return;
+    leaveRoom();
+  },
+  'copy-link'() {
+    const link = NET.inviteLink();
+    (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
+      .then(() => toast('Link kopiert – schick ihn rum!'), () => toast(link));
+  },
 };
+
+const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'add-player', 'remove-player', 'set-teams', 'set-market', 'room-create']);
+
+function leaveRoom() {
+  const wasGuest = NET.role === 'guest';
+  NET.leave();
+  stopMusic();
+  if (wasGuest) {
+    S = loadLocal();
+    if (S.screen === 'game') { S.game = null; S.screen = 'setup'; }
+  } else {
+    const keep = S.settings.players.filter(p => !p.cid || p.cid === NET.cid).map(p => ({ name: p.name, members: p.members || '' }));
+    while (keep.length < 2) keep.push({ name: (S.settings.teams ? 'Team ' : 'Spieler ') + (keep.length + 1), members: '' });
+    S.settings.players = keep;
+    S.game = null; S.screen = 'setup';
+  }
+  U.netReady = false;
+  history.replaceState(null, '', location.pathname);
+}
+
+// Ein Spielzug: lokal/Host direkt ausführen, Gast schickt ihn an den Host
+function game(act, data = {}) {
+  const g = S.game;
+  if (!g) return;
+  data.key = phaseKey(g);
+  if (NET.role === 'guest') {
+    NET.sendAction({ act, data });
+    if (act === 'slot') { g.slot = data.i; U.settle = true; }
+    return;
+  }
+  const err = runGame(act, data, NET.cid);
+  if (err) toast(err, 'error');
+}
+
+function runGame(act, d, from) {
+  const g = S.game;
+  if (!g || S.screen !== 'game' || d.key !== phaseKey(g)) return null; // veraltet: jemand war schneller
+  const turnOk = controls(g.turn, from);
+  switch (act) {
+    case 'login-start': if (g.phase === 'start' && turnOk) loginStart(d); return null;
+    case 'next-start': if (g.phase === 'start-result') nextAfterStart(); return null;
+    case 'slot':
+      if (g.phase === 'place' && turnOk && Number.isInteger(d.i) && d.i >= 0 && d.i <= g.players[g.turn].timeline.length) { g.slot = d.i; U.settle = true; }
+      return null;
+    case 'login': return g.phase === 'place' && turnOk ? loginPlace(d) : null;
+    case 'token':
+      if (g.phase === 'tokens' && Number.isInteger(d.p) && d.p !== g.turn && controls(d.p, from)) return placeToken(d.p, d.i);
+      return null;
+    case 'withdraw': {
+      if (g.phase !== 'tokens' || !controls(d.p, from)) return null;
+      const idx = g.challenges.findIndex(c => c.p === d.p);
+      if (idx >= 0) { g.challenges.splice(idx, 1); g.players[d.p].tokens++; }
+      return null;
+    }
+    case 'reveal': if (g.phase === 'tokens') reveal(); return null;
+    case 'next': if (g.phase === 'result') nextTurn(); return null;
+  }
+  return null;
+}
 
 function placeToken(p, slot) {
   const g = S.game;
-  if (Date.now() > g.timerEnd) return;
-  if (slot === g.slot) { toast('Da liegt schon die Karte.', 'error'); return; }
+  if (Date.now() > g.timerEnd + 400) return 'Zu spät – die Zeit ist abgelaufen.';
+  if (!Number.isInteger(slot) || slot < 0 || slot > g.players[g.turn].timeline.length) return null;
+  if (g.challenges.some(c => c.p === p)) return null;
+  if (slot === g.slot) return 'Da liegt schon die Karte.';
   const owner = g.challenges.find(c => c.slot === slot);
-  if (owner) { toast(`Die Lücke gehört schon ${g.players[owner.p].name} – nimm eine andere oder zieh zurück.`, 'error'); return; }
+  if (owner) return `Die Lücke gehört schon ${g.players[owner.p].name} – nimm eine andere oder zieh zurück.`;
   const P = g.players[p];
-  if (P.tokens < 1) return;
+  if (P.tokens < 1) return null;
   P.tokens--;
   g.challenges.push({ p, slot });
-  U.pending = null;
+  return null;
 }
 
 document.addEventListener('click', async e => {
@@ -438,6 +568,7 @@ document.addEventListener('click', async e => {
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   e.preventDefault();
+  if (NET.role === 'guest' && HOST_ONLY.has(el.dataset.act)) return;
   await fn(el);
   render();
 });
@@ -449,6 +580,8 @@ document.addEventListener('input', e => {
   else if (b === 'guess-t') U.guess.t = el.value;
   else if (b === 'guess-a') U.guess.a = el.value;
   else if (b === 'volume') setVolume(+el.value / 100, true);
+  else if (b === 'netname') { U.netName = el.value; localStorage.setItem('jg.name', el.value); }
+  else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
 });
 document.addEventListener('change', e => {
   const el = e.target, b = el.dataset.bind;
@@ -459,6 +592,7 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { ACTIONS['room-join'](); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
     const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
     if (btn && !btn.disabled) btn.click();
@@ -469,7 +603,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('pointerdown', e => {
   const src = e.target.closest('[data-drag="card"]');
   const g = S.game;
-  if (!src || !g || g.phase !== 'place' || e.button > 0) return;
+  if (!src || !g || g.phase !== 'place' || e.button > 0 || !controls(g.turn)) return;
   e.preventDefault();
   startDrag(src, e);
 });
@@ -580,7 +714,7 @@ function dragEnd() {
   if (d.idx === null) { dragCancel(); return; }
   const target = d.ph.getBoundingClientRect();
   flyGhostTo(target, () => {
-    g.slot = d.idx;
+    if (S.game === g) game('slot', { i: d.idx });
     U.settle = true;
     cleanupDrag();
   });
@@ -592,12 +726,108 @@ function dragCancel() {
   flyGhostTo(d.home, () => cleanupDrag());
 }
 
+// ---------- Online ----------
+function publicState() {
+  const g = S.game;
+  const out = { screen: S.screen, settings: S.settings, game: null };
+  if (!g) return out;
+  const hidden = HIDDEN.includes(g.phase);
+  const t = U.track[g.current];
+  out.game = {
+    ...g,
+    deck: g.deck.length, discard: [],
+    current: hidden ? -1 : g.current,                 // verdeckte Karte nicht verraten
+    guess: hidden ? null : g.guess, check: hidden ? null : g.check,
+    players: g.players.map(P => ({ ...P, start: null })),
+    timerEnd: 0,
+    timerLeft: g.phase === 'tokens' ? Math.max(0, g.timerEnd - Date.now()) : 0,
+    trackState: hidden ? (t === undefined || t === 'loading' ? 'loading' : t ? 'ok' : 'none') : null,
+    trackUrl: hidden && t && t !== 'loading' ? t.url : null,
+  };
+  return out;
+}
+
+function publishIfHost() {
+  if (NET.role !== 'host' || NET.status !== 'online') return;
+  const st = publicState();
+  const sig = JSON.stringify([st.screen, st.settings, st.game && { ...st.game, timerLeft: 0 }, U.notice]);
+  if (sig === U.lastSig) return;
+  U.lastSig = sig;
+  NET.publishState({ S: st, notice: U.notice });
+}
+
+function notify(cid, msg) { U.notice = { cid, msg, n: (U.notice ? U.notice.n : 0) + 1 }; }
+
+NET.on('connected', () => {
+  if (NET.role === 'host') { U.lastSig = null; render(); }
+  else if (NET.role === 'guest') NET.hello();
+});
+NET.on('status', () => render());
+
+NET.on('hello', m => {
+  if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
+  const name = String(m.name || '').trim().slice(0, 20) || 'Gast';
+  const list = S.settings.players;
+  const known = list.find(p => p.cid === m.cid);
+  if (known) known.name = name;
+  else if (S.screen !== 'game') {
+    if (list.length >= 8) notify(m.cid, 'Der Raum ist voll (max. 8).');
+    else { list.push({ name, members: '', cid: m.cid }); toast(`${name} ist dabei!`); }
+  }
+  U.lastSig = null;
+  render();
+});
+
+NET.on('action', m => {
+  if (NET.role !== 'host' || !m || typeof m.cid !== 'string' || !m.act) return;
+  const err = runGame(m.act, m.data || {}, m.cid);
+  if (err) notify(m.cid, err);
+  render();
+});
+
+NET.on('state', msg => {
+  if (NET.role !== 'guest' || !msg) return;
+  if (msg.closed) { toast('Der Host hat den Raum geschlossen.', 'error'); leaveRoom(); render(); return; }
+  if (!msg.S) return;
+  const prev = S.game && U.netReady ? S.game : null;
+  const prevKey = prev ? phaseKey(prev) : '';
+  const first = !U.netReady;
+  S = msg.S;
+  U.netReady = true;
+  const g = S.game;
+  if (g) {
+    g.timerEnd = Date.now() + (g.timerLeft || 0);
+    const k = phaseKey(g);
+    const turnOf = x => x.split('|').slice(0, 3).join('|');
+    if (!prev || turnOf(k) !== turnOf(prevKey)) resetTurnUi();
+    if (k !== prevKey) U.pending = null;
+    if (prev && HIDDEN.includes(prev.phase) && !HIDDEN.includes(g.phase)) stopMusic();
+    if (g.trackState === 'ok' && (g.phase === 'start' || g.phase === 'place')) {
+      const ak = k + '|' + g.trackUrl;
+      if (U.autoKey !== ak) { U.autoKey = ak; MUSIC.play(g.trackUrl, true).catch(() => {}); }
+    }
+  } else if (prev) stopMusic();
+  const n = msg.notice;
+  if (n && n.cid === NET.cid && n.n !== U.seenNotice) {
+    const old = first;
+    U.seenNotice = n.n;
+    if (!old) { toast(n.msg, 'error'); return; }
+  }
+  render();
+});
+
 // ---------- Timer ----------
 setInterval(() => {
   const g = S.game;
   if (!g || S.screen !== 'game' || g.phase !== 'tokens') return;
   const left = g.timerEnd - Date.now();
-  if (left <= 0) { reveal(); render(); return; }
+  if (left <= 0) {
+    if (NET.role !== 'guest') { reveal(); render(); }
+    const num = $('#timer-num'), bar = $('#timer-bar');
+    if (num) num.textContent = '0';
+    if (bar) bar.style.width = '0%';
+    return;
+  }
   const num = $('#timer-num'), bar = $('#timer-bar');
   if (num) num.textContent = Math.ceil(left / 1000);
   if (bar) bar.style.width = (left / TIMER_MS * 100) + '%';
@@ -621,12 +851,79 @@ function vinylSvg(size, spin) {
   </svg>`;
 }
 
+const STATUS_TXT = { online: 'verbunden', connecting: 'verbinde …', offline: 'keine Verbindung', off: 'getrennt' };
+function roomChip() {
+  if (NET.role === 'local') return '';
+  return `<span class="room-chip ${NET.status}"><span class="net-dot"></span>Raum ${esc(NET.room)}${NET.role === 'host' ? ' · Host' : ''}</span>`;
+}
+
 function header() {
-  const quit = S.screen === 'game' ? `<button class="ghost small" data-act="quit">Spiel beenden</button>` : '';
+  let btn = '';
+  if (NET.role === 'guest') btn = `<button class="ghost small" data-act="leave-room">Raum verlassen</button>`;
+  else if (S.screen === 'game') btn = `<button class="ghost small" data-act="quit">Spiel beenden</button>`;
   return `<header class="top">
     <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
-    <div class="top-right">${quit}</div>
+    <div class="top-right">${roomChip()}${btn}</div>
   </header>`;
+}
+
+function onlinePanel() {
+  if (NET.role === 'host') {
+    const link = NET.inviteLink();
+    return `<section class="panel online on">
+      <h3>Raum <span class="room-code">${esc(NET.room)}</span> <span class="room-chip ${NET.status}"><span class="net-dot"></span>${STATUS_TXT[NET.status] || ''}</span></h3>
+      <p>Schick deinen Freunden diesen Link – sie geben nur ihren Namen ein und sind drin:</p>
+      <div class="row"><code class="copy link">${esc(link)}</code><button class="primary small" data-act="copy-link">Link kopieren</button></div>
+      <p class="muted small">Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer beitritt, taucht unten in der Liste auf. Du kannst zusätzlich Spieler hinzufügen, die an deinem Gerät mitspielen.</p>
+      <button class="ghost small" data-act="leave-room">Raum schließen</button>
+    </section>`;
+  }
+  return `<section class="panel online">
+    <h3>Online mit Freunden spielen</h3>
+    <p class="muted small">Jeder auf seinem eigenen Gerät, egal wo. Einer erstellt einen Raum und schickt den Link rum – kein Konto nötig.</p>
+    <div class="online-grid">
+      <label class="lbl">Dein Name <input id="net-name" data-bind="netname" value="${esc(U.netName)}" maxlength="20" placeholder="z. B. Adrian" autocomplete="off"></label>
+      <div class="online-btns">
+        <button class="primary" data-act="room-create">Raum erstellen</button>
+        <span class="muted small">oder</span>
+        <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false">
+        <button data-act="room-join">Beitreten</button>
+      </div>
+    </div>
+  </section>`;
+}
+
+function settingsSummary(st) {
+  const m = { ALL: 'Deutschland + USA', DE: 'Deutschland', US: 'USA' }[st.market];
+  return `${st.target} Karten zum Sieg · ${st.from}–${st.to} · ${m}${st.teams ? ' · Teams' : ''}`;
+}
+
+function lobbyView() {
+  const st = S.settings;
+  const list = st.players.map((p, i) => `<div class="prow"><span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span><b>${esc(p.name)}</b>${p.cid === NET.cid ? ' <span class="tag">du</span>' : p.cid ? ' <span class="tag">online</span>' : ' <span class="tag">beim Host</span>'}</div>`).join('');
+  return `<main class="setup">
+    <section class="panel online on">
+      <h3>Raum <span class="room-code">${esc(NET.room)}</span> <span class="room-chip ${NET.status}"><span class="net-dot"></span>${STATUS_TXT[NET.status] || ''}</span></h3>
+      <p>Du bist drin als <b>${esc(NET.name)}</b>. Warte, bis der Host das Spiel startet.</p>
+      <label class="lbl">Dabei (${st.players.length}/8)</label>
+      <div class="plist">${list}</div>
+      <p class="muted small">${settingsSummary(st)}</p>
+      <button class="ghost small" data-act="leave-room">Raum verlassen</button>
+    </section>
+    <section class="panel">${soundPanel()}</section>
+    <section class="panel rules">
+      <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} So wird gespielt</button>
+      ${U.rulesOpen ? rulesHtml() : ''}
+    </section>
+  </main>`;
+}
+
+function connectingView() {
+  return `<main class="setup"><section class="panel online on">
+    <h3>Raum <span class="room-code">${esc(NET.room)}</span></h3>
+    <p>${NET.status === 'offline' ? 'Keine Verbindung – ich versuche es weiter …' : 'Verbinde …'} Wenn das länger dauert: Stimmt der Code, und ist der Host noch da?</p>
+    <button class="ghost small" data-act="leave-room">Abbrechen</button>
+  </section></main>`;
 }
 
 function soundPanel() {
@@ -646,13 +943,15 @@ function setupView() {
   for (let y = MIN_YEAR; y <= MAX_YEAR; y++) years.push(y);
   const yearOpts = sel => years.map(y => `<option value="${y}" ${y === sel ? 'selected' : ''}>${y}</option>`).join('');
   const word = teams ? 'Team' : 'Spieler';
+  const online = NET.role === 'host';
+  const canRemove = p => online ? st.players.length > 1 && p.cid !== NET.cid : st.players.length > 2;
   const players = st.players.map((p, i) => `<div class="prow">
-      <span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span>
+      <span class="pdot" style="background:${COLORS[i % COLORS.length]}"></span>${online ? `<span class="tag">${p.cid === NET.cid ? 'du' : p.cid ? 'online' : 'hier'}</span>` : ''}
       <div class="pfields">
         <input id="pname-${i}" data-bind="pname" data-i="${i}" value="${esc(p.name)}" maxlength="20" aria-label="Name ${word} ${i + 1}">
         ${teams ? `<input id="pmem-${i}" class="members" data-bind="pmembers" data-i="${i}" value="${esc(p.members || '')}" maxlength="60" placeholder="Wer ist im Team? (optional)">` : ''}
       </div>
-      <button class="icon" data-act="remove-player" data-i="${i}" ${st.players.length <= 2 ? 'disabled' : ''} title="Entfernen">✕</button>
+      <button class="icon" data-act="remove-player" data-i="${i}" ${canRemove(p) ? '' : 'disabled'} title="Entfernen">✕</button>
     </div>`).join('');
 
   return `<main class="setup">
@@ -660,6 +959,8 @@ function setupView() {
       <h1>Hör rein. Schätz das Jahr.<br>Bau deine Zeitleiste.</h1>
       <p>Ein Song läuft – zieh die Karte an die Stelle in deiner Zeitleiste, wo du ihn vermutest, und tipp Titel und Interpret. Wer zuerst ${st.target} Karten richtig liegen hat, gewinnt.</p>
     </section>
+
+    ${onlinePanel()}
 
     <div class="setup-grid">
       <section class="panel">${soundPanel()}</section>
@@ -713,7 +1014,8 @@ function rulesHtml() {
 }
 
 function trackStatus(g) {
-  const t = U.track[g.current];
+  if (!HIDDEN.includes(g.phase)) return `<span class="tstat">aufgedeckt</span>`;
+  const t = curTrack(g);
   if (t === 'loading' || t === undefined) return `<span class="tstat">Ausschnitt wird gesucht …</span>`;
   if (t === null) return `<span class="tstat off">Nicht gefunden</span>`;
   return `<span class="tstat ok">Bereit</span>`;
@@ -736,9 +1038,9 @@ function scoreboard(g) {
 function djDeck(g) {
   const A = g.players[g.turn];
   const canPlay = g.phase === 'start' || g.phase === 'place' || g.phase === 'tokens';
-  const ready = U.track[g.current] && U.track[g.current] !== 'loading';
+  const t = curTrack(g);
+  const ready = t && t !== 'loading';
   const st = MUSIC.state();
-  const t = U.track[g.current];
   const mine = t && t.url && st.src === t.url;
   const pct = mine ? Math.min(100, st.time / st.duration * 100) : 0;
   const title = g.phase === 'start' || g.phase === 'start-result'
@@ -756,7 +1058,7 @@ function djDeck(g) {
         ${volumeSlider()}
       </div>
       <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
-      <div class="deck-meta">${trackStatus(g)} · <span id="play-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s' : '0 / 30 s'}</span> · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${g.deck.length} Karten im Stapel</div>
+      <div class="deck-meta">${trackStatus(g)} · <span id="play-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s' : '0 / 30 s'}</span> · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${deckCount(g)} Karten im Stapel</div>
     </div>
   </div>`;
 }
@@ -814,27 +1116,30 @@ function boardTimeline(g) {
 
   const tl = P.timeline;
   const place = phase === 'place';
+  const mine = controls(g.turn);
   let html = '';
   for (let i = 0; i <= tl.length; i++) {
     const ch = phase === 'tokens' ? g.challenges.find(c => c.slot === i) : null;
     if (g.slot === i) {
-      html += place
+      html += place && mine
         ? `<div class="tcard mystery q in-tl draggable ${U.settle ? 'settle' : ''}" data-drag="card" style="--pc:${P.color}">${mysteryInner('ziehen zum Verschieben')}</div>`
-        : `<div class="tcard mystery q locked" style="--pc:${P.color}">${mysteryInner('eingeloggt')}</div>`;
+        : place
+          ? `<div class="tcard mystery q in-tl settle" style="--pc:${P.color}">${mysteryInner('wird eingeordnet …')}</div>`
+          : `<div class="tcard mystery q locked" style="--pc:${P.color}">${mysteryInner('eingeloggt')}</div>`;
     } else if (ch) {
       const C = g.players[ch.p];
       html += `<button class="slot chal" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: Token zurückziehen"><span class="chip-token drop-in" style="background:${C.color}">${esc(initials(C.name))}</span></button>`;
     } else {
-      const can = place || (phase === 'tokens' && U.pending !== null);
+      const can = (place && mine) || (phase === 'tokens' && U.pending !== null);
       html += `<button class="slot gap ${can ? 'can' : ''}" ${can ? `data-act="slot" data-i="${i}"` : 'disabled'} aria-label="Lücke ${i + 1}"><span>+</span></button>`;
     }
     if (i < tl.length) html += `<div class="tcard" data-idx="${i}" style="--pc:${P.color}">${cardInner(card(tl[i]))}</div>`;
   }
-  return `<div class="timeline" ${place ? 'data-drop' : ''}>${html}</div>`;
+  return `<div class="timeline" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
 }
 
 function handArea(g) {
-  if (g.phase !== 'place' || g.slot !== null) return '';
+  if (g.phase !== 'place' || g.slot !== null || !controls(g.turn)) return '';
   return `<div class="hand">
     <div class="tcard mystery q draggable hand-card" data-drag="card" style="--pc:${g.players[g.turn].color}">${mysteryInner('zieh mich')}</div>
     <p class="muted">Zieh die Karte in deine Zeitleiste – oder tipp auf eine Lücke <b>+</b>.</p>
@@ -843,6 +1148,13 @@ function handArea(g) {
 
 function phasePanel(g) {
   const A = g.players[g.turn];
+  const mine = controls(g.turn);
+  if (g.phase === 'start' && !mine) {
+    return `<div class="phase"><p><b>${esc(A.name)}</b> hört die eigene Startkarte und tippt Titel und Interpret …</p></div>`;
+  }
+  if (g.phase === 'place' && !mine) {
+    return `<div class="phase"><p><b>${esc(A.name)}</b> ordnet die Karte ein und tippt Titel und Interpret. Gleich hast du 10 Sekunden für deinen Token – hör schon mal genau hin!</p></div>`;
+  }
   if (g.phase === 'start') {
     return `<div class="phase">
       <p><b>${esc(A.name)}:</b> Deine Startkarte läuft. Erkennst du sie? Titel und Interpret richtig = +1 Token. Leer lassen geht auch.</p>
@@ -867,11 +1179,13 @@ function phasePanel(g) {
     const others = g.players.map((P, i) => ({ P, i })).filter(x => x.i !== g.turn);
     const btns = others.map(({ P, i }) => {
       const placed = g.challenges.find(c => c.p === i);
+      if (!controls(i)) return `<span class="tok-btn static ${placed ? 'done' : ''}" style="--pc:${P.color}">${esc(P.name)} ${placed ? 'liegt ✓' : tokenBadge(P.tokens)}</span>`;
       if (placed) return `<button class="tok-btn done" data-act="token-withdraw" data-p="${i}" style="--pc:${P.color}">${esc(P.name)} liegt ✓ <span class="tiny">zurückziehen</span></button>`;
       return `<button class="tok-btn ${U.pending === i ? 'sel' : ''}" data-act="token-select" data-p="${i}" style="--pc:${P.color}" ${P.tokens < 1 ? 'disabled' : ''}>${esc(P.name)} ${tokenBadge(P.tokens)}</button>`;
     }).join('');
     return `<div class="phase tokens-phase">
       <div class="timer"><span id="timer-num">${Math.ceil(left / 1000)}</span><div class="timer-track"><div id="timer-bar" style="width:${left / TIMER_MS * 100}%"></div></div></div>
+      ${others.some(({ i }) => controls(i)) ? '' : `<p class="hint">Die anderen entscheiden jetzt, ob sie einen Token gegen dich legen …</p>`}
       <p><b>Token legen!</b> Glaubt jemand, dass ${esc(A.name)} falsch liegt? Namen antippen, dann die Lücke, wo der Song wirklich hingehört. Wer zuerst liegt, hat die Lücke.</p>
       ${U.pending !== null ? `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>` : ''}
       <div class="tok-row">${btns}</div>
@@ -928,7 +1242,9 @@ function overView() {
         <div class="mini-cards">${P.timeline.map(id => `<div class="tcard sm" style="--pc:${P.color}">${cardInner(card(id))}</div>`).join('')}</div>
       </div>`).join('')}
     </section>
-    <div class="row center"><button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button></div>
+    ${NET.role === 'guest'
+      ? `<p class="muted center">Der Host kann eine neue Runde starten.</p>`
+      : `<div class="row center"><button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button></div>`}
   </main>`;
 }
 
@@ -938,10 +1254,13 @@ function modals() {
 
 function render() {
   save();
+  publishIfHost();
   if (U.drag) { U.renderPending = true; return; }
   let view;
-  if (S.screen === 'game' && S.game) view = gameView();
+  if (NET.role === 'guest' && !U.netReady) view = connectingView();
+  else if (S.screen === 'game' && S.game) view = gameView();
   else if (S.screen === 'over' && S.game) view = overView();
+  else if (NET.role === 'guest') view = lobbyView();
   else { S.screen = 'setup'; view = setupView(); }
   // Fokus und Cursor im gerade benutzten Eingabefeld behalten
   const f = document.activeElement;
@@ -957,7 +1276,13 @@ function render() {
 
 // ---------- Start ----------
 (function init() {
+  const code = new URLSearchParams(location.search).get('raum');
+  if (code) U.netCode = code.toUpperCase().slice(0, 5);
+  if (NET.role !== 'local') {
+    try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
+  }
   render();
-  if (S.game && S.screen === 'game') prepareTrack(S.game.current);
+  if (NET.role !== 'guest' && S.game && S.screen === 'game') prepareTrack(S.game.current);
+  if (code && NET.role === 'local') { const el = $('#net-name'); if (el) el.focus(); }
 
 })();
