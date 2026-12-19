@@ -7,7 +7,7 @@ const card = id => { const s = SONGS[id]; return { id, y: s[0], a: s[1], t: s[2]
 const year = id => SONGS[id][0];
 
 const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
-const TIMER_MS = 10_000;
+const TIMER_MS = 5_000;
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -45,6 +45,14 @@ const U = {
   drag: null,
   renderPending: false,
   settle: false,        // kleine Einrast-Animation nach dem Ablegen
+  tdrag: null,          // Token wird gerade gezogen
+  covers: {},           // cardId -> Cover-Adresse | null
+  revealing: null,      // Ergebnis, das gerade aufgedeckt wird
+  revealed: null,
+  revealRun: null,
+  booted: false,
+  turnSig: null, lastTurn: null, lastN: 0, turnAnim: null,
+  ringRot: 0, ringFrom: 0,
 };
 
 function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
@@ -249,7 +257,7 @@ function reveal() {
   log(`${c.a} – ${c.t} (${c.y}): ${gotCard === null ? 'raus' : 'geht an ' + g.players[gotCard].name}${g.check.ok ? ' · +1 Token für ' + A.name : ''}`);
   g.phase = 'result';
   stopMusic();
-  if (checkWinner(gotCard)) { S.screen = 'over'; }
+  checkWinner(gotCard); // Siegerehrung erst nach dem Aufdecken
 }
 
 function nextTurn() {
@@ -373,7 +381,19 @@ function stopMusic() {
 
 MUSIC.onChange(() => {
   const st = MUSIC.state();
-  if (st.playing !== U.playing) { U.playing = st.playing; render(); }
+  if (st.playing !== U.playing) {
+    U.playing = st.playing;
+    // Plattenspieler direkt umschalten, damit Tonarm und Platte sanft animieren
+    const tt = $('.turntable');
+    if (tt && S.game) {
+      tt.classList.toggle('on', U.playing);
+      tt.dataset.act = U.playing ? 'pause' : 'play';
+      tt.title = U.playing ? 'Pause' : 'Abspielen';
+      tt.querySelector('.tt-btn').textContent = U.playing ? '❚❚' : '▶';
+      if (U.playing) tt.disabled = false;
+      else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
+    } else render();
+  }
   const bar = $('#play-bar'), tm = $('#play-time');
   if (bar) bar.style.width = Math.min(100, st.time / st.duration * 100) + '%';
   if (tm) tm.textContent = Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s';
@@ -542,7 +562,11 @@ function runGame(act, d, from) {
       return null;
     }
     case 'reveal': if (g.phase === 'tokens') reveal(); return null;
-    case 'next': if (g.phase === 'result') nextTurn(); return null;
+    case 'next':
+      if (g.phase !== 'result') return null;
+      if (g.winner !== null && g.winner !== undefined) S.screen = 'over';
+      else nextTurn();
+      return null;
   }
   return null;
 }
@@ -599,11 +623,23 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// ---------- Drag & Drop der Karte ----------
+// ---------- Drag & Drop: Karte und Token ----------
+// kurzes Vibrieren als Rückmeldung (nur Android; erst nach dem ersten Tippen erlaubt)
+const buzz = ms => { try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(ms); } catch { /* egal */ } };
+
 document.addEventListener('pointerdown', e => {
-  const src = e.target.closest('[data-drag="card"]');
   const g = S.game;
-  if (!src || !g || g.phase !== 'place' || e.button > 0 || !controls(g.turn)) return;
+  if (!g || e.button > 0) return;
+  const chip = e.target.closest('[data-drag="token"]');
+  if (chip) {
+    const p = +chip.dataset.p;
+    if (g.phase !== 'tokens' || !controls(p)) return;
+    e.preventDefault();
+    startTokenDrag(chip, e, p);
+    return;
+  }
+  const src = e.target.closest('[data-drag="card"]');
+  if (!src || g.phase !== 'place' || !controls(g.turn)) return;
   e.preventDefault();
   startDrag(src, e);
 });
@@ -614,18 +650,22 @@ function startDrag(src, e) {
   const tl = document.querySelector('.timeline[data-drop]');
   if (!tl) return;
   const r = src.getBoundingClientRect();
+  const w = src.offsetWidth, h = src.offsetHeight;
+  const home = { left: r.left + r.width / 2 - w / 2, top: r.top + r.height / 2 - h / 2, width: w, height: h };
   const ghost = src.cloneNode(true);
+  ghost.classList.remove('hand-card', 'settle', 'in-tl');
   ghost.classList.add('ghost-card');
   ghost.removeAttribute('data-drag');
-  Object.assign(ghost.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  Object.assign(ghost.style, { left: home.left + 'px', top: home.top + 'px', width: w + 'px', height: h + 'px' });
+  ghost.style.setProperty('--cw', w + 'px');
   document.body.appendChild(ghost);
   const fromTimeline = src.classList.contains('in-tl');
   src.classList.add(fromTimeline ? 'drag-gone' : 'drag-hidden');
-  tl.classList.add('dragging');
   document.body.classList.add('is-dragging');
   const ph = document.createElement('div');
   ph.className = 'tcard placeholder';
-  U.drag = { ghost, ph, tl, src, offX: e.clientX - r.left, offY: e.clientY - r.top, idx: null, lastX: e.clientX, tilt: 0, home: r };
+  U.drag = { ghost, ph, tl, zone: tl.closest('.tl-wrap') || tl, offX: e.clientX - home.left, offY: e.clientY - home.top, idx: null, lastX: e.clientX, tilt: 0, home };
+  buzz(8);
   requestAnimationFrame(() => ghost.classList.add('lifted'));
   dragMove(e);
   document.addEventListener('pointermove', dragMove);
@@ -633,17 +673,18 @@ function startDrag(src, e) {
   document.addEventListener('pointercancel', dragCancel);
 }
 
-function dropIndex(x, y, tl) {
-  const tr = tl.getBoundingClientRect();
-  if (y < tr.top - 150 || y > tr.bottom + 90 || x < tr.left - 80 || x > tr.right + 80) return null;
-  const cards = realCards(tl);
+// Wohin würde die Karte fallen? Nur waagerecht entscheiden – die Karten liegen in einer Reihe.
+function dropIndex(x, y, d) {
+  const zr = d.zone.getBoundingClientRect();
+  if (y < zr.top - 110 || y > zr.bottom + 40 || x < zr.left - 60 || x > zr.right + 60) return null;
+  const cards = realCards(d.tl);
   if (!cards.length) return 0;
   let best = null, bd = Infinity;
   cards.forEach((c, i) => {
     const r = c.getBoundingClientRect();
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const d = Math.hypot(x - cx, (y - cy) * 2.2);
-    if (d < bd) { bd = d; best = { i, cx }; }
+    const cx = r.left + r.width / 2;
+    const dd = Math.abs(x - cx);
+    if (dd < bd) { bd = dd; best = { i, cx }; }
   });
   return x < best.cx ? best.i : best.i + 1;
 }
@@ -658,8 +699,9 @@ function movePlaceholder(idx) {
     if (ref) tl.insertBefore(ph, ref);
     else tl.appendChild(ph);
     ph.classList.remove('grow'); void ph.offsetWidth; ph.classList.add('grow');
+    buzz(4);
   }
-  // FLIP: die anderen Karten gleiten an ihren neuen Platz
+  // FLIP: die Nachbarkarten weichen nach links und rechts aus
   els.forEach((el, k) => {
     const a = before[k], b = el.getBoundingClientRect();
     const dx = a.left - b.left, dy = a.top - b.top;
@@ -667,8 +709,9 @@ function movePlaceholder(idx) {
     el.style.transition = 'none';
     el.style.transform = `translate(${dx}px, ${dy}px)`;
     requestAnimationFrame(() => {
-      el.style.transition = 'transform .28s cubic-bezier(.2,.9,.25,1.15)';
+      el.style.transition = 'transform .3s cubic-bezier(.2,.9,.25,1.15)';
       el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 320);
     });
   });
 }
@@ -682,7 +725,13 @@ function dragMove(e) {
   d.ghost.style.left = (e.clientX - d.offX) + 'px';
   d.ghost.style.top = (e.clientY - d.offY) + 'px';
   d.ghost.style.setProperty('--tilt', d.tilt.toFixed(1) + 'deg');
-  const idx = dropIndex(e.clientX, e.clientY, d.tl);
+  // langer Zeitstrahl: am Rand mitscrollen
+  const zr = d.zone.getBoundingClientRect();
+  if (d.zone.scrollWidth > d.zone.clientWidth && e.clientY > zr.top - 110 && e.clientY < zr.bottom + 40) {
+    if (e.clientX < zr.left + 50) d.zone.scrollLeft -= 14;
+    else if (e.clientX > zr.right - 50) d.zone.scrollLeft += 14;
+  }
+  const idx = dropIndex(e.clientX, e.clientY, d);
   if (idx !== d.idx) { d.idx = idx; movePlaceholder(idx); }
 }
 
@@ -694,7 +743,7 @@ function cleanupDrag() {
   const d = U.drag;
   U.drag = null;
   if (d) { d.ghost.remove(); d.ph.remove(); }
-  if (U.renderPending) U.renderPending = false;
+  U.renderPending = false;
   render();
 }
 
@@ -713,6 +762,7 @@ function dragEnd() {
   const g = S.game;
   if (d.idx === null) { dragCancel(); return; }
   const target = d.ph.getBoundingClientRect();
+  buzz(14);
   flyGhostTo(target, () => {
     if (S.game === g) game('slot', { i: d.idx });
     U.settle = true;
@@ -724,6 +774,103 @@ function dragCancel() {
   const d = U.drag;
   if (!d) return;
   flyGhostTo(d.home, () => cleanupDrag());
+}
+
+// Token: antippen = auswählen (dann Lücke antippen), ziehen = direkt in eine Lücke legen
+function startTokenDrag(chip, e, p) {
+  U.tdrag = { p, chip, x0: e.clientX, y0: e.clientY, moved: false, ghost: null, gap: null, home: null };
+  document.addEventListener('pointermove', tokMove);
+  document.addEventListener('pointerup', tokUp);
+  document.addEventListener('pointercancel', tokCancel);
+}
+
+function tokMove(e) {
+  const d = U.tdrag;
+  if (!d) return;
+  if (!d.moved) {
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+    d.moved = true;
+    d.home = d.chip.getBoundingClientRect();
+    const gh = document.createElement('span');
+    gh.className = 'chip tok-ghost free';
+    gh.textContent = d.chip.textContent;
+    gh.style.background = getComputedStyle(d.chip).backgroundColor;
+    document.body.appendChild(gh);
+    d.ghost = gh;
+    d.chip.style.visibility = 'hidden';
+    document.body.classList.add('is-dragging');
+    U.pending = null;
+    const tl = document.querySelector('.front .timeline');
+    if (tl) tl.classList.add('tok-open');
+    buzz(8);
+  }
+  d.ghost.style.left = (e.clientX - 17) + 'px';
+  d.ghost.style.top = (e.clientY - 17) + 'px';
+  let hot = null;
+  const zone = document.querySelector('.front .tl-wrap');
+  if (zone) {
+    const zr = zone.getBoundingClientRect();
+    if (e.clientY > zr.top - 100 && e.clientY < zr.bottom + 60) {
+      let bd = Infinity;
+      document.querySelectorAll('.front .tgap[data-gap]:not(.has)').forEach(gp => {
+        const r = gp.getBoundingClientRect();
+        const dd = Math.abs(e.clientX - (r.left + r.width / 2));
+        if (dd < bd) { bd = dd; hot = gp; }
+      });
+    }
+  }
+  if (hot !== d.gap) {
+    if (d.gap) d.gap.classList.remove('hot');
+    d.gap = hot;
+    if (hot) { hot.classList.add('hot'); buzz(4); }
+  }
+}
+
+function tokFly(x, y, done) {
+  const d = U.tdrag;
+  d.ghost.classList.remove('free');
+  d.ghost.style.left = (x - 17) + 'px';
+  d.ghost.style.top = (y - 17) + 'px';
+  setTimeout(done, 230);
+}
+
+function tokUp() {
+  const d = U.tdrag;
+  if (!d) return;
+  if (!d.moved) {
+    tokCleanup();
+    ACTIONS['token-select']({ dataset: { p: String(d.p) } });
+    render();
+    return;
+  }
+  if (d.gap) {
+    const r = d.gap.getBoundingClientRect();
+    const i = +d.gap.dataset.gap, p = d.p;
+    buzz(14);
+    tokFly(r.left + r.width / 2, r.top + r.height / 2, () => { tokCleanup(); game('token', { p, i }); render(); });
+  } else tokCancel();
+}
+
+function tokCancel() {
+  const d = U.tdrag;
+  if (!d) return;
+  if (!d.moved || !d.home) { tokCleanup(); render(); return; }
+  tokFly(d.home.left + d.home.width / 2, d.home.top + d.home.height / 2, () => { tokCleanup(); render(); });
+}
+
+function tokCleanup() {
+  document.removeEventListener('pointermove', tokMove);
+  document.removeEventListener('pointerup', tokUp);
+  document.removeEventListener('pointercancel', tokCancel);
+  const d = U.tdrag;
+  U.tdrag = null;
+  U.renderPending = false;
+  document.body.classList.remove('is-dragging');
+  if (d) {
+    if (d.ghost) d.ghost.remove();
+    d.chip.style.visibility = '';
+    if (d.gap) d.gap.classList.remove('hot');
+  }
 }
 
 // ---------- Online ----------
@@ -743,6 +890,7 @@ function publicState() {
     timerLeft: g.phase === 'tokens' ? Math.max(0, g.timerEnd - Date.now()) : 0,
     trackState: hidden ? (t === undefined || t === 'loading' ? 'loading' : t ? 'ok' : 'none') : null,
     trackUrl: hidden && t && t !== 'loading' ? t.url : null,
+    curCover: !hidden && t && t !== 'loading' ? t.cover || null : null,
   };
   return out;
 }
@@ -797,6 +945,7 @@ NET.on('state', msg => {
   const g = S.game;
   if (g) {
     g.timerEnd = Date.now() + (g.timerLeft || 0);
+    if (g.curCover && g.current >= 0) U.covers[g.current] = g.curCover;
     const k = phaseKey(g);
     const turnOf = x => x.split('|').slice(0, 3).join('|');
     if (!prev || turnOf(k) !== turnOf(prevKey)) resetTurnUi();
@@ -820,35 +969,94 @@ NET.on('state', msg => {
 setInterval(() => {
   const g = S.game;
   if (!g || S.screen !== 'game' || g.phase !== 'tokens') return;
-  const left = g.timerEnd - Date.now();
-  if (left <= 0) {
-    if (NET.role !== 'guest') { reveal(); render(); }
-    const num = $('#timer-num'), bar = $('#timer-bar');
-    if (num) num.textContent = '0';
-    if (bar) bar.style.width = '0%';
-    return;
-  }
-  const num = $('#timer-num'), bar = $('#timer-bar');
+  const left = Math.max(0, g.timerEnd - Date.now());
+  if (left <= 0 && NET.role !== 'guest') { reveal(); render(); return; }
+  const num = $('#timer-num'), arc = $('#timer-arc'), ring = $('.timer-ring');
   if (num) num.textContent = Math.ceil(left / 1000);
-  if (bar) bar.style.width = (left / TIMER_MS * 100) + '%';
+  if (arc) arc.style.strokeDashoffset = String(100 - left / TIMER_MS * 100);
+  if (ring) ring.classList.toggle('hurry', left < 2500);
 }, 100);
+
+// ---------- Hell / Dunkel ----------
+const THEME_KEY = 'jg.theme';
+let theme = localStorage.getItem(THEME_KEY) || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+document.documentElement.dataset.theme = theme;
+ACTIONS.theme = () => {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem(THEME_KEY, theme);
+  document.documentElement.dataset.theme = theme;
+};
+
+// ---------- Cover (Apple liefert sie mit dem Ausschnitt) ----------
+const coverQ = [];
+let coverBusy = false;
+let softTimer = null;
+function softRender() { if (!softTimer) softTimer = setTimeout(() => { softTimer = null; render(); }, 150); }
+
+// Nur für aufgedeckte Karten aufrufen – das Cover würde den Song verraten
+function coverOf(id) {
+  const t = U.track[id];
+  if (t && t !== 'loading') return t.cover || null;
+  if (t === null) return null;
+  if (id in U.covers) return U.covers[id];
+  if (!coverQ.includes(id)) { coverQ.push(id); pumpCovers(); }
+  return undefined;
+}
+
+async function pumpCovers() {
+  if (coverBusy) return;
+  coverBusy = true;
+  while (coverQ.length) {
+    const id = coverQ.shift();
+    if (id in U.covers) continue;
+    const c = card(id);
+    try {
+      const r = await MUSIC.resolve(c.a, c.t);
+      U.covers[id] = r ? r.cover || null : null;
+    } catch {
+      U.covers[id] = null;
+      await new Promise(res => setTimeout(res, 2000));
+    }
+    softRender();
+  }
+  coverBusy = false;
+}
+
+// Endlos-Animationen nach einem Neuaufbau nicht von vorn starten lassen
+const phaseDelay = (ms, off = 0) => `animation-delay:-${(((performance.now() + off) % ms) / 1000).toFixed(2)}s`;
 
 // ---------- Ansichten ----------
 const initials = n => n.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
-
-function tokenBadge(n) {
-  return `<span class="tokens" title="${n} Token"><span class="coin"></span>${n}</span>`;
-}
 
 function vinylSvg(size, spin) {
   return `<svg class="vinyl ${spin ? 'spin' : ''}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
     <circle cx="50" cy="50" r="48" fill="#141414"/>
     <circle cx="50" cy="50" r="38" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
     <circle cx="50" cy="50" r="30" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
-    <circle cx="50" cy="50" r="18" fill="var(--accent)"/>
+    <circle cx="50" cy="50" r="18" fill="#ff6b35"/>
     <circle cx="50" cy="50" r="3" fill="#141414"/>
     <path d="M24 30 A32 32 0 0 1 44 19" stroke="#555" stroke-width="2" fill="none" stroke-linecap="round"/>
   </svg>`;
+}
+
+// Rückseite – bei allen Karten gleich
+const BACK_LOGO = `<svg class="back-logo" viewBox="0 0 100 100" aria-hidden="true">
+  <circle cx="50" cy="50" r="46" fill="#0b0a09" stroke="#f4efe6" stroke-opacity=".35" stroke-width="2"/>
+  <circle cx="50" cy="50" r="35" fill="none" stroke="#f4efe6" stroke-opacity=".13" stroke-width="1.5"/>
+  <circle cx="50" cy="50" r="26" fill="none" stroke="#f4efe6" stroke-opacity=".13" stroke-width="1.5"/>
+  <circle cx="50" cy="50" r="15" fill="#ff6b35"/><circle cx="50" cy="50" r="2.5" fill="#0b0a09"/>
+</svg>`;
+function backCard(cls = '', attrs = '') {
+  return `<div class="tcard back ${cls}" ${attrs}>${BACK_LOGO}<span class="back-word">Jahrgang</span></div>`;
+}
+
+// Vorderseite: Cover, Jahr, Titel, Interpret
+function faceCard(id, cls = '', attrs = '', extra = '') {
+  const c = card(id), u = coverOf(id);
+  return `<div class="tcard face ${cls}" ${attrs}>
+    <div class="cover">${u ? `<img src="${esc(u)}" alt="" draggable="false">` : vinylSvg(60)}</div>
+    <span class="cy">${c.y}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
+  </div>`;
 }
 
 const STATUS_TXT = { online: 'verbunden', connecting: 'verbinde …', offline: 'keine Verbindung', off: 'getrennt' };
@@ -861,9 +1069,10 @@ function header() {
   let btn = '';
   if (NET.role === 'guest') btn = `<button class="ghost small" data-act="leave-room">Raum verlassen</button>`;
   else if (S.screen === 'game') btn = `<button class="ghost small" data-act="quit">Spiel beenden</button>`;
+  const dark = theme === 'dark';
   return `<header class="top">
     <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
-    <div class="top-right">${roomChip()}${btn}</div>
+    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Heller Modus' : 'Dunkler Modus'}" aria-label="${dark ? 'Heller Modus' : 'Dunkler Modus'}">${dark ? '☀' : '☾'}</button></div>
   </header>`;
 }
 
@@ -1006,7 +1215,7 @@ function rulesHtml() {
     <p><b>Ziel:</b> Als Erste:r die eingestellte Zahl an Karten (Standard 10) in der eigenen Zeitleiste haben – die Startkarte zählt mit. Das genaue Jahr muss man nicht kennen, nur ob ein Song älter oder neuer ist als die anderen.</p>
     <p><b>Start:</b> Die Reihenfolge wird ausgelost, dann geht es im Uhrzeigersinn. Alle starten mit 1 Token und einer verdeckten Startkarte. Reihum wird jede Startkarte abgespielt – wer Titel und Interpret richtig eintippt, bekommt +1 Token. Dann wird sie aufgedeckt und ist der Anfang der Zeitleiste.</p>
     <p><b>Dein Zug:</b> Song hören, Karte in die Zeitleiste ziehen, Titel und Interpret eintippen und alles zusammen einloggen. Titel und Interpret richtig (bei mehreren Artists reicht einer) = +1 Token – egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen.</p>
-    <p><b>Token legen:</b> Nach dem Einloggen haben die anderen 10 Sekunden, um einen Token in deine Zeitleiste zu legen – dorthin, wo der Song ihrer Meinung nach wirklich hingehört. Wer zuerst auf einer Lücke liegt, hat sie; die anderen müssen eine andere Lücke nehmen oder ihren Token zurückziehen.</p>
+    <p><b>Token legen:</b> Nach dem Einloggen haben die anderen ${TIMER_MS / 1000} Sekunden, um einen Token in deine Zeitleiste zu legen – dorthin, wo der Song ihrer Meinung nach wirklich hingehört. Wer zuerst auf einer Lücke liegt, hat sie; die anderen müssen eine andere Lücke nehmen oder ihren Token zurückziehen.</p>
     <p><b>Aufdecken:</b> Liegst du richtig, behältst du die Karte. Liegst du falsch und ein Token liegt richtig, bekommt dessen Besitzer die Karte. Sonst fliegt sie raus. Gelegte Token sind danach immer weg – egal ob richtig oder falsch. Token kann man nur dafür einsetzen.</p>
     <p><b>Gleiches Jahr</b> wie eine liegende Karte? Dann darf die Karte direkt davor oder dahinter.</p>
     <p><b>Teams:</b> Jedes Team spielt wie ein Spieler – gemeinsame Zeitleiste, gemeinsame Token.</p>
@@ -1016,51 +1225,9 @@ function rulesHtml() {
 function trackStatus(g) {
   if (!HIDDEN.includes(g.phase)) return `<span class="tstat">aufgedeckt</span>`;
   const t = curTrack(g);
-  if (t === 'loading' || t === undefined) return `<span class="tstat">Ausschnitt wird gesucht …</span>`;
-  if (t === null) return `<span class="tstat off">Nicht gefunden</span>`;
-  return `<span class="tstat ok">Bereit</span>`;
-}
-
-function cardInner(c) {
-  return `<span class="cy">${c.y}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>`;
-}
-const mysteryInner = (txt = '') => `<span class="qm">?</span>${txt ? `<span class="tiny">${txt}</span>` : ''}`;
-
-function scoreboard(g) {
-  return `<div class="scores">${g.players.map((P, i) => `<div class="score ${i === g.turn ? 'active' : ''}" style="--pc:${P.color}">
-      <div class="sname"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)}</div>
-      ${P.members ? `<div class="smembers">${esc(P.members)}</div>` : ''}
-      <div class="sbar"><span style="width:${Math.min(100, P.timeline.length / g.target * 100)}%"></span></div>
-      <div class="smeta">${P.timeline.length}/${g.target} Karten ${tokenBadge(P.tokens)}</div>
-    </div>`).join('')}</div>`;
-}
-
-function djDeck(g) {
-  const A = g.players[g.turn];
-  const canPlay = g.phase === 'start' || g.phase === 'place' || g.phase === 'tokens';
-  const t = curTrack(g);
-  const ready = t && t !== 'loading';
-  const st = MUSIC.state();
-  const mine = t && t.url && st.src === t.url;
-  const pct = mine ? Math.min(100, st.time / st.duration * 100) : 0;
-  const title = g.phase === 'start' || g.phase === 'start-result'
-    ? `Startrunde ${g.startDone + 1}/${g.players.length}: Startkarte von ${esc(A.name)}`
-    : `${esc(A.name)} ist dran`;
-  return `<div class="deck">
-    <div class="deck-vinyl">${vinylSvg(96, U.playing)}</div>
-    <div class="deck-body">
-      <div class="who"><span class="pdot" style="background:${A.color}"></span>${title}</div>
-      <div class="deck-btns">
-        ${U.playing
-          ? `<button class="primary" data-act="pause">❚❚ Pause</button>`
-          : `<button class="primary" data-act="play" ${canPlay && ready ? '' : 'disabled'}>▶ Abspielen</button>`}
-        <button class="ghost" data-act="replay" ${canPlay && ready ? '' : 'disabled'}>↺ Von vorn</button>
-        ${volumeSlider()}
-      </div>
-      <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
-      <div class="deck-meta">${trackStatus(g)} · <span id="play-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration) + ' s' : '0 / 30 s'}</span> · ${g.phase === 'start' || g.phase === 'start-result' ? 'Startrunde' : 'Runde ' + g.round} · ${deckCount(g)} Karten im Stapel</div>
-    </div>
-  </div>`;
+  if (t === 'loading' || t === undefined) return `<span class="tstat">Song wird gesucht …</span>`;
+  if (t === null) return `<span class="tstat off">nicht gefunden</span>`;
+  return `<span class="tstat ok">bereit</span>`;
 }
 
 function guessInputs(btnAct, btnLabel, disabled) {
@@ -1081,35 +1248,120 @@ function guessReview(g) {
   </div>`;
 }
 
-// Zeitleiste der Person am Zug
-function boardTimeline(g) {
+// --- Plätze rund um den Tisch: wer dran ist, sitzt unten vorne ---
+function seatPos(k, n) {
+  const a = (90 + k * 360 / n) * Math.PI / 180;
+  return { x: 50 + 41 * Math.cos(a), y: 50 + 38 * Math.sin(a) };
+}
+
+function seatHtml(g, i, k) {
+  const P = g.players[i], active = i === g.turn, pos = seatPos(k, g.players.length);
+  const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
+  const canDrag = g.phase === 'tokens' && !active && controls(i) && !placed && P.tokens > 0;
+  const ini = esc(initials(P.name));
+  let chips = '';
+  for (let j = 0; j < Math.min(P.tokens, 10); j++) {
+    chips += `<span class="chip ${canDrag ? 'drag-me' : ''} ${U.pending === i ? 'sel' : ''}" ${canDrag ? `data-drag="token" data-p="${i}" title="In eine Lücke ziehen" style="${phaseDelay(1500, j * 400)}"` : ''}>${ini}</span>`;
+  }
+  if (P.tokens > 10) chips += `<span class="more">+${P.tokens - 10}</span>`;
+  if (!P.tokens) chips = `<span class="no-tok">${placed ? 'Token liegt' : 'keine Token'}</span>`;
+  const fan = active ? '' : `<div class="fan">${P.timeline.slice(-12).map(id => {
+    const u = coverOf(id);
+    return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${year(id)}</span></span>`;
+  }).join('')}</div>`;
+  const you = NET.role !== 'local' && controls(i) ? '<span class="you">du</span>' : '';
+  return `<div class="seat ${active ? 'active' : ''}" data-seat="${i}" style="--x:${pos.x.toFixed(2)}%;--y:${pos.y.toFixed(2)}%;--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
+    <div class="plate"><span class="avatar" ${active ? `style="${phaseDelay(1800)}"` : ''}>${ini}</span><div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} Karten${active ? ' · am Zug' : ''}</div></div></div>
+    <div class="chips">${chips}</div>
+    ${fan}
+  </div>`;
+}
+
+function turntable(g) {
+  const A = g.players[g.turn];
+  const hidden = HIDDEN.includes(g.phase);
+  const t = curTrack(g);
+  const ready = hidden && t && t !== 'loading';
+  const st = MUSIC.state();
+  const mine = t && t.url && st.src === t.url;
+  const pct = mine && st.duration ? Math.min(100, st.time / st.duration * 100) : 0;
+  const on = U.playing;
+  // nach dem Aufdecken liegt das Cover als Plattenlabel auf
+  const cov = !hidden && g.current !== null && g.current >= 0 ? coverOf(g.current) : null;
+  return `<div class="tt-col">
+    <button class="turntable ${on ? 'on' : ''}" data-act="${on ? 'pause' : 'play'}" ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Pause' : 'Abspielen'}" aria-label="${on ? 'Pause' : 'Song abspielen'}">
+      <span class="platter"><span class="record" style="${phaseDelay(1800)}"><span class="label" ${cov ? `style="background:url('${esc(cov)}') center/cover"` : ''}></span></span></span>
+      <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
+      <span class="tt-led"></span><span class="tt-btn">${on ? '❚❚' : '▶'}</span>
+    </button>
+    <div class="tt-ctrl">
+      <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="Von vorn" aria-label="Von vorn">↺</button>
+      <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
+      <span id="play-time" class="tt-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration || 30) + ' s' : '0 / 30 s'}</span>
+    </div>
+    <div class="tt-sub">${trackStatus(g)}${volumeSlider()}</div>
+  </div>`;
+}
+
+function centerHtml(g) {
+  const start = g.phase === 'start' || g.phase === 'start-result';
+  const left = Math.max(0, g.timerEnd - Date.now());
+  const side = g.phase === 'tokens'
+    ? `<div class="timer-ring ${left < 2500 ? 'hurry' : ''}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="tr-bg" cx="22" cy="22" r="19"/><circle id="timer-arc" class="tr-fg" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="100" style="stroke-dashoffset:${(100 - left / TIMER_MS * 100).toFixed(1)}"/></svg><span id="timer-num">${Math.ceil(left / 1000)}</span></div><div class="side-lbl">Token legen!</div>`
+    : `<div class="round-box"><span>${start ? 'Start' : 'Runde'}<b>${start ? `${g.startDone + 1}/${g.players.length}` : g.round}</b></span></div>`;
+  return `<div class="center">
+    <div class="pile"><div class="pile-stack">${backCard()}${backCard()}${backCard()}</div><div class="pile-n">${deckCount(g)} im Stapel</div></div>
+    ${turntable(g)}
+    <div class="side">${side}</div>
+  </div>`;
+}
+
+function tableHtml(g) {
+  const n = g.players.length;
+  return `<section class="table">
+    <div class="felt"><div class="ring-wrap"><div class="ring" style="--rot:${U.ringRot}deg"></div></div></div>
+    <div class="seats">${g.players.map((P, i) => seatHtml(g, i, (i - g.turn + n) % n)).join('')}</div>
+    ${centerHtml(g)}
+  </section>`;
+}
+
+// Aufdecken: einmal pro Ergebnis animieren (nicht nach dem Neuladen der Seite)
+function revealState(g) {
+  const rk = phaseKey(g) + '|' + g.result.cardId;
+  if (U.revealed !== rk && U.revealing !== rk) {
+    if (U.booted && !document.hidden) U.revealing = rk;
+    else U.revealed = rk;
+  }
+  return { rk, wait: U.revealing === rk, done: U.revealed === rk };
+}
+
+// --- Zeitstrahl der Person am Zug, groß vorne ---
+function frontTimeline(g) {
   const P = g.players[g.turn];
   const phase = g.phase;
 
-  if (phase === 'start' || phase === 'start-result') {
-    const revealed = phase === 'start-result';
-    return `<div class="timeline">
-      <div class="tcard ${revealed ? 'flip-in' : 'mystery q'}" style="--pc:${P.color}">${revealed ? cardInner(card(g.current)) : mysteryInner('Startkarte')}</div>
-    </div>`;
+  if (phase === 'start') return `<div class="timeline">${backCard()}</div>`;
+
+  if (phase === 'start-result') {
+    const rv = revealState(g);
+    return `<div class="timeline">${faceCard(g.result.cardId, `placed ${rv.wait ? 'await-reveal' : ''}`, 'data-reveal')}</div>`;
   }
 
   if (phase === 'result') {
-    const r = g.result;
+    const r = g.result, rv = revealState(g);
     let html = '';
     for (let i = 0; i <= r.snap.length; i++) {
       const ch = r.challenges.find(c => c.slot === i);
       if (i === r.slot) {
-        html += `<div class="tcard flip-in placed ${r.activeOk ? 'ok' : 'bad'}" style="--pc:${P.color}">${cardInner(card(r.cardId))}<span class="verdict">${r.activeOk ? '✓' : '✗'}</span></div>`;
+        const cls = `placed ${r.activeOk ? 'ok' : 'bad'} ${rv.wait ? 'await-reveal' : ''} ${rv.done && !r.activeOk ? 'gone' : ''}`;
+        html += faceCard(r.cardId, cls, 'data-reveal', `<span class="verdict">${r.activeOk ? '✓' : '✗'}</span>`);
       } else if (ch) {
-        const C = g.players[ch.p];
-        const win = r.thief === ch.p;
-        html += `<div class="slot chal ${win ? 'win' : 'lose'}" style="--pc:${C.color}"><span class="chip-token" style="background:${C.color}">${esc(initials(C.name))}</span>${win ? '<span class="tiny">✓</span>' : ''}</div>`;
-      } else if (!r.activeOk && r.thief === null && i === r.correctSlot) {
-        html += `<div class="slot hint-here" title="Hier wäre es richtig gewesen"><span>hier</span></div>`;
-      } else {
-        html += `<div class="slot gap"></div>`;
+        const C = g.players[ch.p], win = r.thief === ch.p;
+        html += `<div class="tgap has ${rv.wait ? '' : win ? 'win' : 'lose'}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${esc(initials(C.name))}</span>${win && !rv.wait ? '<span class="mark-s">✓</span>' : ''}</div>`;
+      } else if (!r.activeOk && r.thief === null && i === r.correctSlot && rv.done) {
+        html += `<div class="tgap hint" title="Hier wäre es richtig gewesen">hier</div>`;
       }
-      if (i < r.snap.length) html += `<div class="tcard" style="--pc:${P.color}">${cardInner(card(r.snap[i]))}</div>`;
+      if (i < r.snap.length) html += faceCard(r.snap[i]);
     }
     return `<div class="timeline">${html}</div>`;
   }
@@ -1117,112 +1369,199 @@ function boardTimeline(g) {
   const tl = P.timeline;
   const place = phase === 'place';
   const mine = controls(g.turn);
+  const tokOpen = phase === 'tokens' && U.pending !== null;
   let html = '';
   for (let i = 0; i <= tl.length; i++) {
-    const ch = phase === 'tokens' ? g.challenges.find(c => c.slot === i) : null;
     if (g.slot === i) {
       html += place && mine
-        ? `<div class="tcard mystery q in-tl draggable ${U.settle ? 'settle' : ''}" data-drag="card" style="--pc:${P.color}">${mysteryInner('ziehen zum Verschieben')}</div>`
-        : place
-          ? `<div class="tcard mystery q in-tl settle" style="--pc:${P.color}">${mysteryInner('wird eingeordnet …')}</div>`
-          : `<div class="tcard mystery q locked" style="--pc:${P.color}">${mysteryInner('eingeloggt')}</div>`;
-    } else if (ch) {
-      const C = g.players[ch.p];
-      html += `<button class="slot chal" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: Token zurückziehen"><span class="chip-token drop-in" style="background:${C.color}">${esc(initials(C.name))}</span></button>`;
-    } else {
-      const can = (place && mine) || (phase === 'tokens' && U.pending !== null);
-      html += `<button class="slot gap ${can ? 'can' : ''}" ${can ? `data-act="slot" data-i="${i}"` : 'disabled'} aria-label="Lücke ${i + 1}"><span>+</span></button>`;
+        ? backCard(`in-tl draggable ${U.settle ? 'settle' : ''}`, 'data-drag="card" title="Ziehen zum Verschieben"')
+        : backCard(place ? `in-tl ${U.settle ? 'settle' : ''}` : 'locked');
+    } else if (phase === 'tokens') {
+      const ch = g.challenges.find(c => c.slot === i);
+      if (ch) {
+        const C = g.players[ch.p], ini = esc(initials(C.name));
+        html += controls(ch.p)
+          ? `<button class="tgap has" data-gap="${i}" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: Token zurückziehen"><span class="chip">${ini}</span></button>`
+          : `<div class="tgap has" data-gap="${i}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${ini}</span></div>`;
+      } else {
+        html += tokOpen
+          ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Token hierhin legen"><span class="drop"></span></button>`
+          : `<div class="tgap" data-gap="${i}"><span class="drop"></span></div>`;
+      }
     }
-    if (i < tl.length) html += `<div class="tcard" data-idx="${i}" style="--pc:${P.color}">${cardInner(card(tl[i]))}</div>`;
+    if (i < tl.length) html += faceCard(tl[i], '', `data-idx="${i}"`);
   }
-  return `<div class="timeline" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
+  return `<div class="timeline ${tokOpen ? 'tok-open' : ''}" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
 }
 
-function handArea(g) {
-  if (g.phase !== 'place' || g.slot !== null || !controls(g.turn)) return '';
-  return `<div class="hand">
-    <div class="tcard mystery q draggable hand-card" data-drag="card" style="--pc:${g.players[g.turn].color}">${mysteryInner('zieh mich')}</div>
-    <p class="muted">Zieh die Karte in deine Zeitleiste – oder tipp auf eine Lücke <b>+</b>.</p>
-  </div>`;
-}
-
-function phasePanel(g) {
-  const A = g.players[g.turn];
-  const mine = controls(g.turn);
-  if (g.phase === 'start' && !mine) {
-    return `<div class="phase"><p><b>${esc(A.name)}</b> hört die eigene Startkarte und tippt Titel und Interpret …</p></div>`;
-  }
-  if (g.phase === 'place' && !mine) {
-    return `<div class="phase"><p><b>${esc(A.name)}</b> ordnet die Karte ein und tippt Titel und Interpret. Gleich hast du 10 Sekunden für deinen Token – hör schon mal genau hin!</p></div>`;
-  }
-  if (g.phase === 'start') {
-    return `<div class="phase">
-      <p><b>${esc(A.name)}:</b> Deine Startkarte läuft. Erkennst du sie? Titel und Interpret richtig = +1 Token. Leer lassen geht auch.</p>
-      ${guessInputs('login-start', 'Einloggen &amp; aufdecken', false)}
-    </div>`;
-  }
-  if (g.phase === 'start-result') {
-    return `<div class="phase result ${g.check.ok ? 'good' : 'bad'}">
-      <div class="big-card small flip-in">${cardInner(card(g.result.cardId))}</div>
-      <div>${guessReview(g)}${g.result.lines.map(l => `<p><b>${esc(l)}</b></p>`).join('')}</div>
-      <button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Nächste Startkarte' : 'Los geht\'s'}</button>
-    </div>`;
-  }
-  if (g.phase === 'place') {
-    return `<div class="phase">
-      <p><b>${esc(A.name)}:</b> Karte einordnen, Titel und Interpret eintippen, dann alles zusammen einloggen. Danach haben die anderen 10 Sekunden für ihre Token.</p>
-      ${guessInputs('login', 'Einloggen', g.slot === null)}
-    </div>`;
-  }
-  if (g.phase === 'tokens') {
-    const left = Math.max(0, g.timerEnd - Date.now());
-    const others = g.players.map((P, i) => ({ P, i })).filter(x => x.i !== g.turn);
-    const btns = others.map(({ P, i }) => {
-      const placed = g.challenges.find(c => c.p === i);
-      if (!controls(i)) return `<span class="tok-btn static ${placed ? 'done' : ''}" style="--pc:${P.color}">${esc(P.name)} ${placed ? 'liegt ✓' : tokenBadge(P.tokens)}</span>`;
-      if (placed) return `<button class="tok-btn done" data-act="token-withdraw" data-p="${i}" style="--pc:${P.color}">${esc(P.name)} liegt ✓ <span class="tiny">zurückziehen</span></button>`;
-      return `<button class="tok-btn ${U.pending === i ? 'sel' : ''}" data-act="token-select" data-p="${i}" style="--pc:${P.color}" ${P.tokens < 1 ? 'disabled' : ''}>${esc(P.name)} ${tokenBadge(P.tokens)}</button>`;
-    }).join('');
-    return `<div class="phase tokens-phase">
-      <div class="timer"><span id="timer-num">${Math.ceil(left / 1000)}</span><div class="timer-track"><div id="timer-bar" style="width:${left / TIMER_MS * 100}%"></div></div></div>
-      ${others.some(({ i }) => controls(i)) ? '' : `<p class="hint">Die anderen entscheiden jetzt, ob sie einen Token gegen dich legen …</p>`}
-      <p><b>Token legen!</b> Glaubt jemand, dass ${esc(A.name)} falsch liegt? Namen antippen, dann die Lücke, wo der Song wirklich hingehört. Wer zuerst liegt, hat die Lücke.</p>
-      ${U.pending !== null ? `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>` : ''}
-      <div class="tok-row">${btns}</div>
-      <button class="ghost" data-act="reveal-now">Alle fertig – aufdecken</button>
-    </div>`;
-  }
-  if (g.phase === 'result') {
-    const r = g.result;
-    const good = r.gotCard !== null;
-    return `<div class="phase result ${good ? 'good' : 'bad'}">
-      <div class="big-card small flip-in">${cardInner(card(r.cardId))}</div>
-      <div>${guessReview(g)}${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div>
-      <button class="primary" data-act="next">Weiter</button>
-    </div>`;
+function frontControls(g) {
+  const A = g.players[g.turn], mine = controls(g.turn);
+  const secs = TIMER_MS / 1000;
+  switch (g.phase) {
+    case 'start':
+      return mine
+        ? `<div class="foot-main"><p><b>Deine Startkarte läuft.</b> Erkennst du sie? Titel und Interpret richtig = +1 Token. Leer lassen geht auch.</p>${guessInputs('login-start', 'Einloggen &amp; aufdecken', false)}</div>`
+        : `<div class="foot-main"><p><b>${esc(A.name)}</b> hört die eigene Startkarte und tippt Titel und Interpret …</p></div>`;
+    case 'place': {
+      if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> ordnet die Karte ein und tippt Titel und Interpret. Gleich hast du ${secs} Sekunden für deinen Token – hör genau hin!</p></div>`;
+      const hand = g.slot === null ? `<div class="hand">${backCard('hand-card draggable', `data-drag="card" title="Zieh mich in den Zeitstrahl" style="${phaseDelay(2600)}"`)}</div>` : '';
+      return `${hand}<div class="foot-main"><p>${g.slot === null
+        ? '<b>Zieh die Karte in deinen Zeitstrahl</b> – dahin, wo der Song zeitlich hingehört.'
+        : '<b>Passt die Stelle?</b> Du kannst die Karte noch verschieben.'} Dann Titel und Interpret eintippen und einloggen.</p>
+        ${guessInputs('login', 'Einloggen', g.slot === null)}</div>`;
+    }
+    case 'tokens': {
+      const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
+      const canAny = others.some(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
+      const lying = others.some(i => controls(i) && g.challenges.some(c => c.p === i));
+      let txt;
+      if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>`;
+      else if (canAny) txt = `<p><b>Token legen!</b> Liegt ${esc(A.name)} falsch? Zieh einen Token von deinem Platz in die Lücke, wo der Song wirklich hingehört – oder Token antippen und dann die Lücke. Wer zuerst liegt, hat die Lücke.</p>`;
+      else if (lying) txt = `<p><b>Dein Token liegt.</b> Antippen, um ihn zurückzuziehen.</p>`;
+      else txt = `<p>${mine ? '<b>Eingeloggt!</b> ' : ''}Die anderen können jetzt Token gegen ${esc(A.name)} legen …</p>`;
+      return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Alle fertig – aufdecken</button>`;
+    }
+    case 'start-result':
+    case 'result': {
+      const rv = revealState(g), r = g.result;
+      const btn = g.phase === 'start-result'
+        ? `<button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Nächste Startkarte' : 'Los geht\'s'}</button>`
+        : `<button class="primary" data-act="next">${g.winner !== null && g.winner !== undefined ? 'Zur Siegerehrung' : 'Weiter'}</button>`;
+      return `<div class="result-info res-row ${rv.wait ? 'wait' : ''}" style="flex:1"><div>${guessReview(g)}<div class="res-lines">${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div></div>${btn}</div>`;
+    }
   }
   return '';
 }
 
+function frontHtml(g) {
+  const A = g.players[g.turn];
+  const count = (g.phase === 'result' ? g.result.snap.length : A.timeline.length) + 2;
+  return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)}">
+    <div class="front-head">
+      <div class="fh-who"><span class="avatar">${esc(initials(A.name))}</span>Zeitstrahl von ${esc(A.name)}</div>
+      <span class="muted small">${A.timeline.length}/${g.target} Karten · ${A.tokens} Token</span>
+    </div>
+    <div class="tl-wrap">${frontTimeline(g)}</div>
+    <div class="axis"><span>älter</span><span>neuer</span></div>
+    <div class="front-foot">${frontControls(g)}</div>
+  </section>`;
+}
+
 function gameView() {
   const g = S.game;
-  const A = g.players[g.turn];
-  const others = g.players.map((P, i) => i === g.turn ? '' : `<div class="mini" style="--pc:${P.color}">
-      <div class="mini-name"><span class="pdot" style="background:${P.color}"></span>${esc(P.name)} ${tokenBadge(P.tokens)}</div>
-      <div class="mini-years">${P.timeline.length ? P.timeline.map(id => `<span>${year(id)}</span>`).join('') : '<span class="muted">Startkarte noch verdeckt</span>'}</div>
-    </div>`).join('');
+  const n = g.players.length;
+  const sig = `${g.turn}|${g.startDone}|${g.round}`;
+  if (U.turnSig !== sig) {
+    if (U.turnSig !== null && U.booted && U.lastN === n) {
+      // Tisch dreht sich, bis die nächste Person unten vorne sitzt
+      let s = ((U.lastTurn - g.turn) % n + n) % n;
+      if (s > n / 2) s -= n;
+      U.ringFrom = U.ringRot;
+      U.ringRot += s * 360 / n;
+      U.turnAnim = { s, n, t0: performance.now() };
+    }
+    U.turnSig = sig; U.lastTurn = g.turn; U.lastN = n;
+  }
   return `<main class="game">
-    ${scoreboard(g)}
-    ${djDeck(g)}
-    <section class="board" style="--pc:${A.color}">
-      <div class="board-title">Zeitleiste von ${esc(A.name)}<span class="muted small"> · ältere Songs links, neuere rechts</span></div>
-      ${handArea(g)}
-      ${boardTimeline(g)}
-    </section>
-    ${phasePanel(g)}
-    <section class="others"><div class="board-title small">Die anderen</div>${others}</section>
+    ${tableHtml(g)}
+    ${frontHtml(g)}
     <details class="log"><summary>Spielverlauf</summary>${g.log.map(l => `<p>${esc(l)}</p>`).join('')}</details>
   </main>`;
+}
+
+// Läuft nach jedem Neuaufbau: Drehung, Einblenden und Aufdecken weiterführen
+function afterRender() {
+  const g = S.game;
+  if (!g || S.screen !== 'game') return;
+  const ta = U.turnAnim;
+  if (ta) {
+    const el0 = performance.now() - ta.t0;
+    if (el0 > 950) U.turnAnim = null;
+    else {
+      const opts = { duration: 900, delay: -el0, easing: 'cubic-bezier(.45,.05,.25,1)' };
+      if (!matchMedia('(max-width: 760px)').matches && ta.s) {
+        document.querySelectorAll('.seat[data-seat]').forEach(el => {
+          const i = +el.dataset.seat;
+          const aNew = 90 + ((i - g.turn + ta.n) % ta.n) * 360 / ta.n;
+          const aOld = aNew - ta.s * 360 / ta.n;
+          const frames = [];
+          for (let f = 0; f <= 14; f++) {
+            const a = (aOld + (aNew - aOld) * f / 14) * Math.PI / 180;
+            frames.push({ left: (50 + 41 * Math.cos(a)).toFixed(2) + '%', top: (50 + 38 * Math.sin(a)).toFixed(2) + '%' });
+          }
+          el.animate(frames, opts);
+        });
+        const ring = $('.ring');
+        if (ring) ring.animate([{ rotate: U.ringFrom + 'deg' }, { rotate: U.ringRot + 'deg' }], opts);
+      }
+      const front = $('.front');
+      if (front) front.animate([{ transform: 'translateY(30px) scale(.98)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 600, delay: -el0 + 250, easing: 'cubic-bezier(.2,.9,.3,1.1)', fill: 'backwards' });
+    }
+  }
+  if (U.revealing && U.revealRun !== U.revealing) { U.revealRun = U.revealing; playReveal(U.revealing); }
+}
+
+function playReveal(rk) {
+  const target = document.querySelector('[data-reveal]');
+  const g = S.game;
+  if (!target || !g || !g.result) { finishReveal(rk); return; }
+  stopMusic();
+  const W = Math.round(Math.min(240, innerWidth * 0.52)), H = Math.round(W * 1.58);
+  const X = (innerWidth - W) / 2, Y = Math.max(64, (innerHeight - H) / 2);
+  const at = el => { const t = el.getBoundingClientRect(); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
+  const dim = document.createElement('div');
+  dim.className = 'fx-dim';
+  const fx = document.createElement('div');
+  fx.className = 'fx-card';
+  fx.style.cssText = `left:${X}px;top:${Y}px;width:${W}px;height:${H}px;--cw:${W}px`;
+  fx.innerHTML = `<div class="fx-inner"><div class="fx-face">${backCard()}</div><div class="fx-face fx-front">${faceCard(g.result.cardId)}</div></div>`;
+  document.body.append(dim, fx);
+  fx.animate([{ transform: at(target) }, { transform: 'translate(0px, 0px) scale(1)' }], { duration: 520, easing: 'cubic-bezier(.2,.9,.3,1.15)', fill: 'forwards' });
+  setTimeout(() => { fx.classList.add('flipped'); buzz(20); }, 380);
+  setTimeout(() => {
+    const t2 = document.querySelector('[data-reveal]');
+    dim.classList.add('out');
+    const done = () => { fx.remove(); dim.remove(); finishReveal(rk); };
+    if (!t2) { fx.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).onfinish = done; return; }
+    fx.animate([{ transform: 'translate(0px, 0px) scale(1)' }, { transform: at(t2) }], { duration: 560, easing: 'cubic-bezier(.55,0,.3,1)', fill: 'forwards' }).onfinish = done;
+  }, 2700);
+}
+
+function finishReveal(rk) {
+  U.revealRun = null;
+  if (U.revealing === rk) U.revealing = null;
+  U.revealed = rk;
+  render();
+  const g = S.game;
+  if (!g || !g.result || g.result.start || phaseKey(g) + '|' + g.result.cardId !== rk) return;
+  const el = document.querySelector('[data-reveal]');
+  if (!el) return;
+  const r = g.result;
+  if (r.thief !== null && r.thief !== undefined) {
+    const dest = document.querySelector(`[data-seat="${r.thief}"] .fan`) || document.querySelector(`[data-seat="${r.thief}"]`);
+    if (dest) flyClone(el, dest);
+  }
+  if (!r.activeOk) el.classList.add('toss');
+}
+
+// Karte wandert zum Dieb hinüber
+function flyClone(el, dest) {
+  const a = el.getBoundingClientRect(), b = dest.getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const c = el.cloneNode(true);
+  c.removeAttribute('data-reveal');
+  c.classList.remove('gone', 'toss', 'placed', 'bad');
+  c.classList.add('fx-fly');
+  Object.assign(c.style, { left: a.left + 'px', top: a.top + 'px', width: w + 'px', height: h + 'px' });
+  c.style.setProperty('--cw', w + 'px');
+  document.body.appendChild(c);
+  const s = Math.max(0.22, Math.min(0.5, (b.height || 40) / h));
+  const dx = b.left + b.width / 2 - a.left - (w * s) / 2, dy = b.top + b.height / 2 - a.top - (h * s) / 2;
+  c.animate([
+    { transform: 'none', opacity: 1 },
+    { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 60}px) scale(${(1 + s) / 2}) rotate(-6deg)`, opacity: 1, offset: 0.5 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${s}) rotate(-10deg)`, opacity: 0.15 },
+  ], { duration: 850, easing: 'cubic-bezier(.45,0,.3,1)', fill: 'forwards' }).onfinish = () => c.remove();
 }
 
 function overView() {
@@ -1232,14 +1571,12 @@ function overView() {
   const title = has ? `${g.players[g.winner].name} gewinnt!` : 'Spiel vorbei';
   const sub = has ? `${g.target} Karten in der richtigen Reihenfolge – Respekt.` : 'Der Stapel ist leer.';
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
-  const lastResult = g.result ? `<div class="phase result good">${g.result.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div>` : '';
   return `<main class="over">
     <div class="over-head">${vinylSvg(120, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
-    ${lastResult}
     <section class="panel">
       ${ranking.map(({ P }, r) => `<div class="rank" style="--pc:${P.color}">
         <div class="rank-head"><span class="rank-n">${r + 1}.</span><span class="pdot" style="background:${P.color}"></span><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">(${esc(P.members)})</span>` : ''}<span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
-        <div class="mini-cards">${P.timeline.map(id => `<div class="tcard sm" style="--pc:${P.color}">${cardInner(card(id))}</div>`).join('')}</div>
+        <div class="mini-cards">${P.timeline.map(id => faceCard(id)).join('')}</div>
       </div>`).join('')}
     </section>
     ${NET.role === 'guest'
@@ -1255,7 +1592,7 @@ function modals() {
 function render() {
   save();
   publishIfHost();
-  if (U.drag) { U.renderPending = true; return; }
+  if (U.drag || U.tdrag) { U.renderPending = true; return; }
   let view;
   if (NET.role === 'guest' && !U.netReady) view = connectingView();
   else if (S.screen === 'game' && S.game) view = gameView();
@@ -1266,12 +1603,16 @@ function render() {
   const f = document.activeElement;
   const fid = f && f.id && f.tagName === 'INPUT' ? f.id : null;
   const sel = fid ? [f.selectionStart, f.selectionEnd] : null;
+  const scroll = $('.tl-wrap') ? $('.tl-wrap').scrollLeft : 0;
   $('#app').innerHTML = header() + view + modals();
   if (fid) {
     const el = document.getElementById(fid);
     if (el) { el.focus(); try { el.setSelectionRange(sel[0], sel[1]); } catch { /* egal */ } }
   }
+  if (scroll && $('.tl-wrap')) $('.tl-wrap').scrollLeft = scroll;
   U.settle = false;
+  afterRender();
+  U.booted = true;
 }
 
 // ---------- Start ----------

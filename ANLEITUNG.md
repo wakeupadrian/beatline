@@ -16,7 +16,7 @@ Das Terminal-Fenster offen lassen, solange ihr spielt.
 3. **Link kopieren** und an deine Freunde schicken. Die öffnen den Link, tippen ihren Namen ein und klicken **Beitreten**.
 4. Sobald alle in der Liste stehen: Einstellungen wählen und **Spiel starten**.
 
-Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 10 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
+Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 5 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
 
 - Kein Konto nötig. Die Züge laufen über einen kostenlosen, öffentlichen Nachrichten-Server (HiveMQ). Wer den Raum-Code kennt, könnte mitlesen – also nichts Geheimes in die Namen schreiben.
 - Seite neu geladen oder kurz offline? Einfach neu laden, man ist wieder drin.
@@ -24,11 +24,19 @@ Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, z
 - Zusätzlich kann der Host Spieler hinzufügen, die an seinem Gerät mitspielen.
 - Tipp: Nebenbei im Discord oder per FaceTime telefonieren.
 
+## So sieht der Tisch aus
+
+- Alle sitzen rund um einen Spieltisch. Wer dran ist, sitzt **unten vorne**, und sein Zeitstrahl liegt groß vor allen – auf jedem Gerät gleich und gerade lesbar. Ist der Nächste dran, dreht sich der Tisch, bis er vorne sitzt.
+- In der Mitte steht der **Plattenspieler**: Antippen = Abspielen/Pause. Daneben der Kartenstapel und die Runde bzw. der Token-Timer.
+- Jede aufgedeckte Karte zeigt Cover, Jahr, Titel und Interpret. Die Rückseite ist bei allen Karten gleich.
+- Beim Aufdecken dreht sich die Karte groß in der Mitte um und fliegt dann an ihren Platz – oder zum Platz von dem, der sie sich schnappt.
+- Oben rechts schaltet ☾ / ☀ zwischen dunklem und hellem Modus um.
+
 ## Wie die Musik läuft
 
 - Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
 - Für die Runde Laptop oder Handy an eine Box hängen. „🔊 Ton testen“ auf der Startseite prüft, ob Sound kommt.
-- Der Song startet nach „Weiter“ von selbst. Falls der Browser das blockiert: einfach „▶ Abspielen“ drücken. „↺ Von vorn“ spielt den Ausschnitt nochmal.
+- Der Song startet nach „Weiter“ von selbst. Falls der Browser das blockiert: einfach auf den Plattenspieler tippen. „↺“ spielt den Ausschnitt nochmal von vorn.
 - Titel und Interpret stehen nirgends, bis aufgedeckt wird.
 - Gibt es zu einem Song keinen Ausschnitt, wird er automatisch durch einen neuen ersetzt.
 
@@ -36,9 +44,9 @@ Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, z
 
 - 2–8 Spieler oder Teams (Team = gemeinsame Zeitleiste und Token). Reihenfolge wird ausgelost, dann im Uhrzeigersinn.
 - Alle starten mit **1 Token** und einer **verdeckten Startkarte**. Reihum wird jede Startkarte abgespielt – Titel und Interpret richtig eintippen = +1 Token. Dann wird sie aufgedeckt.
-- **Dein Zug:** Song hören → Karte per Drag & Drop in deine Zeitleiste ziehen (oder auf eine Lücke **+** tippen) → Titel und Interpret eintippen → **Einloggen**.
+- **Dein Zug:** Song hören → die verdeckte Karte, die vor dir liegt, in deinen Zeitstrahl ziehen (die Nachbarkarten rutschen zur Seite) → Titel und Interpret eintippen → **Einloggen**.
 - Titel und Interpret richtig = +1 Token, egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen. Kein Token-Limit.
-- Nach dem Einloggen haben die anderen **10 Sekunden**: Namen antippen, dann die Lücke, wo der Song ihrer Meinung nach hingehört. Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück.
+- Nach dem Einloggen haben die anderen **5 Sekunden**: einen Token von ihrem Platz in die Lücke ziehen, wo der Song ihrer Meinung nach hingehört (oder Token antippen, dann Lücke). Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück. Hat niemand sonst einen Token, wird sofort aufgedeckt.
 - **Aufdecken:** Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst fliegt sie raus. Gelegte Token sind immer weg.
 - Token kann man nur zum Legen benutzen (kein Überspringen, kein Kaufen).
 - Gleiches Jahr wie eine liegende Karte? Darf davor oder dahinter.

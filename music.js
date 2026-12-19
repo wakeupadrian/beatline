@@ -3,12 +3,15 @@
 'use strict';
 
 window.MUSIC = (() => {
-  const CACHE_KEY = 'jg.itcache.v1';
+  const CACHE_KEY = 'jg.itcache.v3';  // v3: mit Cover, Originalalben bevorzugt
+  try { localStorage.removeItem('jg.itcache.v1'); localStorage.removeItem('jg.itcache.v2'); } catch { /* egal */ }
   let cache = {};
   try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { cache = {}; }
   const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
 
   const BAD = /karaoke|tribute|made famous|in the style of|cover version|originally performed|instrumental version|backing track|8-bit|lullaby|piano version/i;
+  const COMP = /\bhits\b|best of|greatest|compilation|bravo|now that|essential|party|playlist|summer|charts|\bvol\.|anthems|top 40|100 songs|collection/i;
+  const isComp = x => /various artists|verschiedene interpret/i.test(x.collectionArtistName || '') || COMP.test(x.collectionName || '');
   const firstArtist = a => a.split(/\s*(?:,|&|\+| feat\.? | ft\.? | x | with | und )\s*/i)[0];
   const cleanTitle = t => t.replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -30,25 +33,37 @@ window.MUSIC = (() => {
       if (!tOk) continue;
       let score = aOk ? 10 : 2;
       if (/remix|live|edit\)|acoustic|remaster/i.test(x.trackName)) score -= 1;
+      // Sampler ("21 Pop Hits", "Bravo Hits" …) nur nehmen, wenn es nichts anderes gibt – sonst passt das Cover nicht
+      if (isComp(x)) score -= 0.5;
       if (score > topScore) { topScore = score; top = x; }
     }
-    return topScore >= 9 ? top : null;
+    return topScore >= 8 ? top : null;
   }
 
-  // Liefert { url } oder null (nicht gefunden)
+  // Cover in guter Auflösung (Apple liefert 100x100, die Adresse lässt sich hochstellen)
+  const bigCover = u => u ? u.replace(/\/\d+x\d+bb\./, '/400x400bb.') : null;
+
+  // Liefert { url, cover } oder null (nicht gefunden)
   async function resolve(artist, title) {
     const key = artist + '|' + title;
     if (key in cache) return cache[key];
     const terms = [firstArtist(artist) + ' ' + cleanTitle(title), cleanTitle(title)];
-    let hit = null;
+    let hit = null, where = 'DE';
     outer:
     for (const country of ['DE', 'US']) {
       for (const term of terms) {
         hit = best(await search(term, country), artist, title);
-        if (hit) break outer;
+        if (hit) { where = country; break outer; }
       }
     }
-    cache[key] = hit ? { url: hit.previewUrl } : null;
+    // Nur auf einem Sampler gefunden? Im anderen Store nach dem Original schauen (wegen des Covers)
+    if (hit && isComp(hit)) {
+      try {
+        const alt = best(await search(terms[0], where === 'DE' ? 'US' : 'DE'), artist, title);
+        if (alt && !isComp(alt)) hit = alt;
+      } catch { /* dann eben der Sampler */ }
+    }
+    cache[key] = hit ? { url: hit.previewUrl, cover: bigCover(hit.artworkUrl100 || hit.artworkUrl60) } : null;
     saveCache();
     return cache[key];
   }
