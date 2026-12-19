@@ -15,6 +15,30 @@ const dateLabel = id => (byMonth() && monthOf(id) ? `${MONTHS[monthOf(id) - 1]} 
 
 const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
 const TIMER_MS = 10_000;
+// Team-Modus: höchstens 4 Teams mit festen Farben. Im Warteraum sitzt jeder einzeln (p.team = 0..3),
+// beim Start werden die Spieler eines Teams zu einem Platz mit gemeinsamem Zeitstrahl zusammengefasst.
+const TEAMS = [
+  { name: 'Red', color: '#e5484d' },
+  { name: 'Blue', color: '#3b82f6' },
+  { name: 'Purple', color: '#8b5cf6' },
+  { name: 'Green', color: '#2fa35b' },
+];
+const teamCount = st => Math.min(TEAMS.length, Math.max(2, +st.teamCount || 2));
+const validTeam = (st, t) => Number.isInteger(t) && t >= 0 && t < teamCount(st);
+function smallestTeam(st, skip) {
+  const cnt = Array(teamCount(st)).fill(0);
+  st.players.forEach(p => { if (p !== skip && validTeam(st, p.team)) cnt[p.team]++; });
+  return cnt.indexOf(Math.min(...cnt));
+}
+// Jeder Spieler ohne gültiges Team kommt ins kleinste Team
+function fixTeams(st) {
+  if (!st.teams) return;
+  st.players.forEach(p => { if (!validTeam(st, p.team)) p.team = smallestTeam(st, p); });
+}
+function shuffleTeams(st) {
+  const n = teamCount(st);
+  shuffle(st.players.map((_, i) => i)).forEach((pi, k) => { st.players[pi].team = k % n; });
+}
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -82,6 +106,8 @@ function poolFor(st) {
   const ids = [];
   SONGS.forEach((s, i) => {
     if (s[0] < st.from || s[0] > st.to) return;
+    // „A“ = Adrian's playlist (playlist.js): nur in dieser Auswahl, die Chart-Auswahlen ohne sie
+    if ((st.market === 'ADRIAN') !== (s[3] === 'A')) return;
     if (st.market === 'DE' && s[3] === 'US') return;
     if (st.market === 'US' && s[3] === 'DE') return;
     if (st.difficulty === 'month' && !s[4]) return;
@@ -125,14 +151,36 @@ function controls(p, from = NET.cid) {
   const P = list[p];
   if (!P) return false;
   if (NET.role === 'local') return true;
+  if (Array.isArray(P.cids)) {   // Team: jedes Mitglied, Spieler ohne eigenes Gerät spielen am Host
+    if (NET.role === 'host' && from === NET.cid) return P.cids.some(c => !c || c === NET.cid);
+    return !!from && P.cids.includes(from);
+  }
   if (NET.role === 'host' && from === NET.cid) return !P.cid || P.cid === NET.cid;
   return !!P.cid && P.cid === from;
 }
 
 function startGame() {
   const st = S.settings;
-  const n = st.players.length;
-  if (n < 2) { toast(NET.role === 'host' ? 'Wait until at least one friend has joined.' : 'You need at least 2 ' + (st.teams ? 'teams' : 'players') + '.', 'error'); return; }
+  let units;
+  if (st.teams) {
+    fixTeams(st);
+    units = TEAMS.slice(0, teamCount(st)).map((t, ti) => ({ t, ps: st.players.filter(p => p.team === ti) }))
+      .filter(x => x.ps.length)
+      .map(x => ({
+        name: 'Team ' + x.t.name, avatar: null, color: x.t.color,
+        members: x.ps.map(p => (p.name || '').trim() || 'Player').join(', '),
+        crew: x.ps.map(p => ({ name: (p.name || '').trim() || 'Player', avatar: cleanAvatar(p.avatar) })),
+        cids: x.ps.map(p => p.cid || null), cid: null,
+      }));
+    if (units.length < 2) { toast('You need at least 2 teams with players – tap a seat to change its team.', 'error'); return; }
+  } else {
+    units = st.players.map((p, i) => ({
+      name: (p.name || '').trim() || 'Player ' + (i + 1), avatar: cleanAvatar(p.avatar),
+      color: COLORS[i % COLORS.length], members: '', cid: p.cid || null,
+    }));
+    if (units.length < 2) { toast(NET.role === 'host' ? 'Wait until at least one friend has joined.' : 'You need at least 2 players.', 'error'); return; }
+  }
+  const n = units.length;
   const pool = shuffle(poolFor(st));
   if (pool.length < n * (st.target + 4)) { toast('Not enough songs for these settings – widen the years or charts.', 'error'); return; }
 
@@ -142,12 +190,7 @@ function startGame() {
     phase: 'start', current: null, slot: null, guess: null, check: null,
     challenges: [], timerEnd: 0, result: null, log: [], winner: null,
   };
-  st.players.forEach((p, i) => g.players.push({
-    name: (p.name || '').trim() || (st.teams ? 'Team ' : 'Player ') + (i + 1),
-    avatar: cleanAvatar(p.avatar),
-    members: st.teams ? (p.members || '').trim() : '',
-    color: COLORS[i % COLORS.length], tokens: 1, timeline: [], start: null, cid: p.cid || null,
-  }));
+  units.forEach(u => g.players.push({ ...u, tokens: 1, timeline: [], start: null }));
   g.players.forEach(P => { P.start = draw(g); });
   g.startPlayer = Math.floor(Math.random() * n);
   g.turn = g.startPlayer;
@@ -421,14 +464,16 @@ const ACTIONS = {
   'go-local'() {
     U.seatN = 0;
     S.game = null;
-    S.settings.players = [{ name: PROFILE.name.trim() || 'Player 1', avatar: PROFILE.avatar, members: '' }];
+    S.settings.players = [{ name: PROFILE.name.trim() || 'Player 1', avatar: PROFILE.avatar }];
+    fixTeams(S.settings);
     S.screen = 'room';
   },
   'go-online'() {
     const name = PROFILE.name.trim();
     if (!name) { toast('Enter your name first.', 'error'); setTimeout(() => $('#me-name') && $('#me-name').focus(), 0); return; }
     S.game = null; S.screen = 'room';
-    S.settings.players = [{ name, avatar: PROFILE.avatar, members: '', cid: NET.cid }];
+    S.settings.players = [{ name, avatar: PROFILE.avatar, cid: NET.cid }];
+    fixTeams(S.settings);
     U.lastSig = null; U.notice = null;
     try { NET.host(NET.newCode(), name, PROFILE.avatar); } catch (e) { toast(e.message, 'error'); }
   },
@@ -451,14 +496,14 @@ const ACTIONS = {
     const st = S.settings, raw = el.dataset.i;
     if (raw === 'new') {
       if (NET.role === 'guest' || st.players.length >= ROOM_SEATS) return;
-      U.draft = { name: '', avatar: null, members: '' };
+      U.draft = { name: '', avatar: null, team: st.teams ? smallestTeam(st) : null };
       U.modal = { kind: 'seat', i: 'new' }; opened();
       return;
     }
     const i = +raw, P = st.players[i];
     if (!P) return;
     if (NET.role === 'guest' && P.cid !== NET.cid) return;
-    U.draft = { name: P.name || '', avatar: P.avatar || null, members: P.members || '' };
+    U.draft = { name: P.name || '', avatar: P.avatar || null, team: validTeam(st, P.team) ? P.team : null };
     U.modal = { kind: 'seat', i }; opened();
   },
   'draft-save'() {
@@ -466,16 +511,17 @@ const ACTIONS = {
     if (!m || !d) return;
     const name = d.name.trim().slice(0, 20);
     if (!name) { toast('Enter a name.', 'error'); return; }
-    const avatar = cleanAvatar(d.avatar), members = st.teams ? (d.members || '').trim().slice(0, 60) : '';
+    const avatar = cleanAvatar(d.avatar), team = st.teams && validTeam(st, d.team) ? d.team : undefined;
     if (m.i === 'new') {
-      if (st.players.length < ROOM_SEATS) st.players.push({ name, avatar, members });
+      if (st.players.length < ROOM_SEATS) st.players.push({ name, avatar, team });
+      fixTeams(st);
     } else {
       const P = st.players[m.i];
       if (!P) return;
       const mine = NET.role === 'local' ? m.i === 0 : P.cid === NET.cid;
       if (mine) { PROFILE.name = name; PROFILE.avatar = avatar; saveProfile(); }
-      if (NET.role === 'guest') { NET.rename(name, avatar); NET.hello(); }
-      else Object.assign(P, { name, avatar, members });
+      if (NET.role === 'guest') { NET.rename(name, avatar); NET.hello(team === undefined ? {} : { team }); }
+      else { Object.assign(P, { name, avatar }); if (team !== undefined) P.team = team; }
     }
     U.modal = null; U.draft = null;
   },
@@ -492,11 +538,26 @@ const ACTIONS = {
     const st = S.settings, teams = el.dataset.v === '1';
     if (st.teams === teams) return;
     st.teams = teams;
-    st.players.forEach((p, i) => {
-      if (/^(Player|Team|Spieler) \d+$/.test(p.name)) p.name = (teams ? 'Team ' : 'Player ') + (i + 1);
-    });
+    // früher war ein Platz ein Team – alte Standardnamen zurück auf „Player N“
+    st.players.forEach((p, i) => { if (/^(Team|Spieler) \d+$/.test(p.name)) p.name = 'Player ' + (i + 1); });
+    fixTeams(st);
   },
-  'set-market'(el) { S.settings.market = el.dataset.v; },
+  'set-team-count'(el) { const st = S.settings; st.teamCount = teamCount({ teamCount: +el.dataset.v }); fixTeams(st); },
+  'shuffle-teams'() { const st = S.settings; if (st.teams) { shuffleTeams(st); toast('Teams shuffled.'); } },
+  'draft-team'(el) { if (U.draft) U.draft.team = +el.dataset.v; },
+  'seat-team'(el) {   // Host verschiebt einen Gast in ein anderes Team
+    const st = S.settings, m = U.modal, P = m && st.players[m.i];
+    if (P && validTeam(st, +el.dataset.v)) P.team = +el.dataset.v;
+  },
+  'set-market'(el) {
+    const st = S.settings, was = st.market;
+    st.market = MARKETS[el.dataset.v] ? el.dataset.v : 'ALL';
+    // Zwischen Charts und Playlist gewechselt: Jahre auf den Bereich der neuen Auswahl setzen
+    if ((was === 'ADRIAN') !== (st.market === 'ADRIAN')) {
+      const ys = SONGS.filter(s => (s[3] === 'A') === (st.market === 'ADRIAN')).map(s => s[0]);
+      if (ys.length) { st.from = Math.min(...ys); st.to = Math.max(...ys); }
+    }
+  },
   'set-diff'(el) { S.settings.difficulty = el.dataset.v === 'month' ? 'month' : 'year'; },
   'start'() { U.modal = null; startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
@@ -575,7 +636,7 @@ const ACTIONS = {
   },
 };
 
-const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'set-teams', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
+const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
 
 function joinRoom(raw) {
   const name = PROFILE.name.trim();
@@ -1041,10 +1102,12 @@ NET.on('hello', m => {
   const avatar = cleanAvatar(m.avatar);
   const list = S.settings.players;
   const known = list.find(p => p.cid === m.cid);
-  if (known) { known.name = name; known.avatar = avatar; }
-  else if (S.screen === 'room') {
+  if (known) {
+    known.name = name; known.avatar = avatar;
+    if (validTeam(S.settings, m.team)) known.team = m.team;
+  } else if (S.screen === 'room') {
     if (list.length >= ROOM_SEATS) notify(m.cid, 'The room is full (max. 8).');
-    else { list.push({ name, avatar, members: '', cid: m.cid }); toast(`${name} joined!`); }
+    else { list.push({ name, avatar, cid: m.cid }); fixTeams(S.settings); toast(`${name} joined!`); }
   }
   U.lastSig = null;
   render();
@@ -1241,8 +1304,15 @@ const cleanAvatar = id => (typeof id === 'string' && avatarSrc(id) ? id : null);
 
 // Token zeigt das Profilbild, sonst die Initialen
 function chipFace(P) {
+  if (P && P.crew) return esc(P.name.replace(/^Team /, '').slice(0, 1));
   const src = avatarSrc(P && P.avatar);
   return src ? `<img src="${esc(src)}" alt="" draggable="false">` : esc(initials(P.name));
+}
+
+// Team-Platz: Bilder aller Mitglieder nebeneinander
+function faceHtml(P, cls = '') {
+  if (!P || !P.crew) return avatarHtml(P, cls);
+  return `<span class="crew ${cls}" style="--pc:${P.color}">${P.crew.slice(0, 4).map(c => avatarHtml({ ...c, color: P.color }, 'crew-av')).join('')}</span>`;
 }
 
 function avatarHtml(p, cls = '', color) {
@@ -1350,8 +1420,15 @@ function idleTurntable() {
   </div>`;
 }
 
+const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist" };
+const MARKET_INFO = {
+  ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
+  DE: 'Hits from the German charts since 1976 – from Schlager and Neue Deutsche Welle to Deutschrap.',
+  US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
+  ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
+};
 function settingsSummary(st) {
-  const m = { ALL: 'Germany + USA', DE: 'Germany', US: 'USA' }[st.market];
+  const m = MARKETS[st.market] || MARKETS.ALL;
   return `${st.target} cards to win · ${st.from}–${st.to} · ${m}${st.difficulty === 'month' ? ' · Month/Year' : ''}${st.teams ? ' · Teams' : ''}`;
 }
 
@@ -1361,16 +1438,20 @@ function roomView() {
   const prevN = U.seatN || 0;
   U.seatN = st.players.length;
   let seats = '';
+  // im Team-Modus sitzen die Mitglieder eines Teams nebeneinander
+  const order = st.players.map((_, i) => i);
+  if (st.teams) order.sort((a, b) => ((st.players[a].team ?? 9) - (st.players[b].team ?? 9)) || a - b);
   for (let k = 0; k < ROOM_SEATS; k++) {
-    const p = st.players[k];
+    const idx = order[k], p = st.players[idx];
     if (p) {
-      const color = COLORS[k % COLORS.length];
+      const team = st.teams && validTeam(st, p.team) ? TEAMS[p.team] : null;
+      const color = team ? team.color : COLORS[idx % COLORS.length];
       const me = online && p.cid === NET.cid;
-      const tag = me ? 'you' : online && k === 0 ? 'host' : online && !p.cid ? 'here' : '';
+      const tag = me ? 'you' : online && idx === 0 ? 'host' : online && !p.cid ? 'here' : '';
       const editable = !guest || me;
-      seats += `<button type="button" class="rseat taken ${me ? 'me' : ''} ${k >= prevN ? 'sit' : ''}" style="${roomSeatPos(k)};--pc:${color};--d:${(k - prevN) * 70}ms" data-act="seat" data-i="${k}" ${editable ? '' : 'tabindex="-1"'} title="${esc(p.name)}">
+      seats += `<button type="button" class="rseat taken ${me ? 'me' : ''} ${team ? 'teamed' : ''} ${idx >= prevN ? 'sit' : ''}" style="${roomSeatPos(k)};--pc:${color};--d:${(idx - prevN) * 70}ms" data-act="seat" data-i="${idx}" ${editable ? '' : 'tabindex="-1"'} title="${esc(p.name)}${team ? ' · Team ' + team.name : ''}">
         ${avatarHtml({ ...p, color }, 'seat-av')}
-        <span class="rs-name">${esc(p.name || 'Player ' + (k + 1))}</span>${tag ? `<span class="rs-tag">${tag}</span>` : ''}
+        <span class="rs-name">${esc(p.name || 'Player ' + (idx + 1))}</span>${team ? `<span class="rs-team">${team.name}${tag ? ' · ' + tag : ''}</span>` : tag ? `<span class="rs-tag">${tag}</span>` : ''}
       </button>`;
     } else {
       seats += canAdd
@@ -1388,7 +1469,7 @@ function roomView() {
     <div class="room-top">
       ${codeBox}
       <div class="room-title"><h1>Jahrgang</h1><p>${online ? (guest ? 'Online room' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
-      <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${st.teams ? 'Teams' : 'Solo'}</em></div>
+      <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${st.teams ? teamCount(st) + ' teams' : 'Solo'}</em></div>
     </div>
     <section class="room-table">
       <div class="felt"></div>
@@ -1411,19 +1492,26 @@ function seatModal() {
     return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
     <div class="modal pmodal ${anim()}" role="dialog" aria-label="${esc(P.name)}">
       <div class="set-head"><h3>${esc(P.name)}</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
-      <div class="pm-center">${avatarHtml({ ...P, color: COLORS[m.i % COLORS.length] }, 'xl')}</div>
+      <div class="pm-center">${avatarHtml({ ...P, color: st.teams && validTeam(st, P.team) ? TEAMS[P.team].color : COLORS[m.i % COLORS.length] }, 'xl')}</div>
+      ${st.teams ? teamPicker(st, P.team, 'seat-team') : ''}
       <div class="modal-btns"><button class="ghost" data-act="draft-remove">Remove from room</button><button class="primary" data-act="modal-close">Done</button></div>
     </div>`;
   }
   const mine = P && (NET.role === 'local' ? m.i === 0 : P.cid === NET.cid);
   const canRemove = !isNew && !mine && NET.role !== 'guest' && (NET.role === 'host' ? true : st.players.length > 1);
-  const members = st.teams ? `<label class="lbl">Team members <input id="draft-members" data-bind="draft-members" value="${esc(d.members || '')}" maxlength="60" placeholder="optional"></label>` : '';
+  const members = st.teams ? teamPicker(st, d.team, 'draft-team') : '';
+  const dColor = st.teams && validTeam(st, d.team) ? TEAMS[d.team].color : COLORS[(isNew ? st.players.length : m.i) % COLORS.length];
   return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
   <div class="modal pmodal ${anim()}" role="dialog" aria-label="${isNew ? 'New player' : 'Edit player'}">
-    <div class="set-head"><h3>${isNew ? (st.teams ? 'New team' : 'New player') : mine ? 'Your profile' : 'Edit player'}</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
-    ${profileFields({ ...d, color: COLORS[(isNew ? st.players.length : m.i) % COLORS.length] }, 'draft-name', 'draft-name', 'draft', members)}
+    <div class="set-head"><h3>${isNew ? 'New player' : mine ? 'Your profile' : 'Edit player'}</h3><button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button></div>
+    ${profileFields({ ...d, color: dColor }, 'draft-name', 'draft-name', 'draft', members)}
     <div class="modal-btns">${canRemove ? '<button class="ghost" data-act="draft-remove">Remove</button>' : ''}<button class="primary" data-act="draft-save">${isNew ? 'Take a seat' : 'Save'}</button></div>
   </div>`;
+}
+
+function teamPicker(st, cur, act) {
+  return `<label class="lbl">Team</label>
+    <div class="seg team-seg">${TEAMS.slice(0, teamCount(st)).map((t, i) => `<button class="${cur === i ? 'sel' : ''}" data-act="${act}" data-v="${i}" style="--tc:${t.color}">${t.name}</button>`).join('')}</div>`;
 }
 
 function roomSettingsModal() {
@@ -1440,17 +1528,26 @@ function roomSettingsModal() {
       <button class="${!st.teams ? 'sel' : ''}" data-act="set-teams" data-v="0">Solo</button>
       <button class="${st.teams ? 'sel' : ''}" data-act="set-teams" data-v="1">Teams</button>
     </div>
+    ${st.teams ? `<label class="lbl">Number of teams</label>
+    <div class="team-row">
+      <div class="seg">${[2, 3, 4].map(n => `<button class="${teamCount(st) === n ? 'sel' : ''}" data-act="set-team-count" data-v="${n}">${n}</button>`).join('')}</div>
+      <button class="ghost" data-act="shuffle-teams">Shuffle teams</button>
+    </div>
+    <p class="deck-info">Each team shares one timeline and its tokens. Everyone picks a team by tapping their own seat.</p>` : ''}
     <label class="lbl">Difficulty</label>
     <div class="seg">
       <button class="${st.difficulty !== 'month' ? 'sel' : ''}" data-act="set-diff" data-v="year">Year</button>
       <button class="${st.difficulty === 'month' ? 'sel' : ''}" data-act="set-diff" data-v="month">Month/Year</button>
     </div>
-    <label class="lbl">Songs</label>
+    <label class="lbl">Deck</label>
     <div class="seg">
-      <button class="${st.market === 'ALL' ? 'sel' : ''}" data-act="set-market" data-v="ALL">Germany + USA</button>
-      <button class="${st.market === 'DE' ? 'sel' : ''}" data-act="set-market" data-v="DE">Germany</button>
-      <button class="${st.market === 'US' ? 'sel' : ''}" data-act="set-market" data-v="US">USA</button>
+      <button class="${st.market === 'ALL' ? 'sel' : ''}" data-act="set-market" data-v="ALL">${MARKETS.ALL}</button>
+      <button class="${st.market === 'DE' ? 'sel' : ''}" data-act="set-market" data-v="DE">${MARKETS.DE}</button>
+      <button class="${st.market === 'US' ? 'sel' : ''}" data-act="set-market" data-v="US">${MARKETS.US}</button>
     </div>
+    ${SONGS.some(s => s[3] === 'A') ? `<div class="seg seg-more">
+      <button class="${st.market === 'ADRIAN' ? 'sel' : ''}" data-act="set-market" data-v="ADRIAN">${MARKETS.ADRIAN}</button>
+    </div>` : ''}
     <div class="opts">
       <label class="lbl">Cards to win
         <select data-bind="target">${[5, 6, 7, 8, 9, 10, 12, 15].map(n => `<option ${n === st.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -1458,7 +1555,7 @@ function roomSettingsModal() {
       <label class="lbl">From <select data-bind="from">${yearOpts(st.from)}</select></label>
       <label class="lbl">To <select data-bind="to">${yearOpts(st.to)}</select></label>
     </div>
-    <p class="muted small">${poolFor(st).length} songs in the deck.</p>
+    <p class="deck-info">${esc(MARKET_INFO[st.market] || MARKET_INFO.ALL)} <b>${poolFor(st).length} songs</b> in this deck with these settings.</p>
     <div class="modal-btns"><button class="primary" data-act="modal-close">Done</button></div>
   </div>`;
 }
@@ -1472,7 +1569,7 @@ function rulesHtml() {
     <p><b>Reveal:</b> If you're right, you keep the card. If you're wrong and a token is right, its owner gets the card. Otherwise it's discarded. Placed tokens are always gone afterwards – right or wrong. Tokens can only be used for this.</p>
     <p><b>Same year</b> as a card in the timeline? Then it may go right before or after it.</p>
     <p><b>Month/Year</b> (room settings): cards show month and year, and the order has to be right down to the month. Only the same month and year may go either side. Great for rounds within one decade.</p>
-    <p><b>Teams:</b> Each team plays like one player – shared timeline, shared tokens.</p>
+    <p><b>Teams:</b> Up to 4 teams (red, blue, purple, green). Everyone sits at the table with their own picture and picks a team by tapping their seat. In the game each team plays like one player – shared timeline, shared tokens – and every member can play on their own device.</p>
   </div>`;
 }
 
@@ -1533,7 +1630,7 @@ function seatHtml(g, i, k) {
   }).join('')}</div>`;
   const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
   return `<div class="seat ${active ? 'active' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
-    <div class="plate">${avatarHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span>${active ? ' · their turn' : ''}</div></div></div>
+    <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span>${active ? ' · their turn' : ''}</div></div></div>
     ${fan}
   </div>`;
 }
@@ -1729,7 +1826,7 @@ function frontHtml(g) {
   const tray = tokenTray(g);
   return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
-      <div class="fh-who">${avatarHtml(A)}${esc(A.name)}'s timeline</div>
+      <div class="fh-who">${faceHtml(A)}${esc(A.name)}'s timeline</div>
       <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>
     </div>
     <div class="tl-row">
@@ -1867,11 +1964,11 @@ function overView() {
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
   return `<main class="over">
     <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
-    <section class="ranking">
+    <section class="ranking ${g.teams ? 'teams' : ''}">
       ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${P.color}">
         <div class="rank-side">
           <span class="rank-n">${r + 1}.</span>
-          ${avatarHtml(P, 'rank-av')}
+          ${faceHtml(P, 'rank-av')}
           <div class="rank-txt"><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">${esc(P.members)}</span>` : ''}<span class="muted small">${P.timeline.length} cards · ${P.tokens} token${P.tokens === 1 ? '' : 's'}</span></div>
         </div>
         <div class="mini-cards">${P.timeline.map(id => faceCard(id)).join('')}</div>

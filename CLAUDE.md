@@ -35,7 +35,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 |---|---|
 | `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → match → sfx → music → mqtt (CDN) → avatars → net → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
-| `songs.js` | `window.SONGS`: 521 Songs |
+| `songs.js` | `window.SONGS`: 521 Chart-Songs |
+| `playlist.js` | hängt 1.980 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
 | `music.js` | `window.MUSIC`: sucht Ausschnitt + Cover bei Apple, Cache in localStorage |
 | `sfx.js` | Einlogg-Sound (Arcade) und Timer-Piepen per WebAudio, senkt den Song kurz ab (Ducking) |
@@ -48,7 +49,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## Spielregeln (so wie sie im Code umgesetzt sind)
 
-- 2–8 Spieler **oder** Teams (Team = gemeinsamer Zeitstrahl und gemeinsame Token). Reihenfolge wird zufällig gezogen, dann im Uhrzeigersinn.
+- 2–8 Spieler, solo oder in Teams. Reihenfolge wird zufällig gezogen, dann im Uhrzeigersinn.
+- **Teams:** höchstens 4 mit festen Farben (`TEAMS`: Rot, Blau, Lila, Grün). Im Warteraum sitzt jeder einzeln mit eigenem Bild und `team`-Index; Teamwahl durch Tippen auf den eigenen Platz, Host kann Gäste verschieben, „Shuffle teams“ verteilt gleichmäßig. Beim Start fasst `startGame()` jedes Team zu einem Spieler-Eintrag zusammen: gemeinsamer Zeitstrahl, gemeinsame Token, `crew` (Bilder aller Mitglieder) und `cids` (jedes Mitglied darf vom eigenen Gerät aus spielen, siehe `controls()`). Mindestens 2 besetzte Teams.
 - Jeder startet mit **1 Token** und einer **verdeckten Startkarte**. Die Startkarten werden reihum gespielt: Titel + Interpret richtig = +1 Token, dann wird aufgedeckt (Phasen `start` → `start-result`).
 - **Zug** (`place`): Ausschnitt hören → verdeckte Karte in den eigenen Zeitstrahl ziehen → Titel und Interpret tippen → **Log in**.
   - Titel **und** Interpret richtig = +1 Token, egal ob die Position stimmt. Nur der aktive Spieler kann so Token verdienen. Kein Token-Limit.
@@ -62,8 +64,9 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 ## Datenformate
 
 **Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat]`
-- `Charts`: `"DE"`, `"US"` oder `"B"` (beide).
+- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht).
 - `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 496 von 521 haben einen Monat.
+- `playlist.js` wird nach `songs.js` geladen und hängt hinten an, damit die Indizes der Chart-Songs gleich bleiben. Jahr/Monat dort = Veröffentlichung von Album bzw. Single laut Apple Music; ausgegraute Spotify-Titel und Songs ohne Datum sind nicht drin.
 - Die **Karten-id ist der Index in `SONGS`**. Zeilen einfügen/verschieben ändert Indizes, laufende gespeicherte Partien passen dann nicht mehr (nur ein lokales Problem, nach Neustart der Partie ok).
 - Jahre stammen ursprünglich aus Modellwissen; Monate aus der Wikipedia-Infobox (vor Wikidata, weil Wikidata-P577 oft Chart- statt Release-Daten hat). Bei Widerspruch zwischen Quellen wurde das frühere Datum genommen.
 
@@ -76,8 +79,9 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 - **`S`** = Spielzustand, gespeichert in `localStorage['jg.state.v2']` (Gäste speichern nicht).
   - `S.screen`: `'home' | 'room' | 'game' | 'over'`
-  - `S.settings`: `{ teams, target, market: 'ALL'|'DE'|'US', difficulty: 'year'|'month', from, to, players: [{name, avatar, members, cid}] }`
-  - `S.game`: `{ teams, target, months, deck, discard, players: [{name, avatar, members, color, tokens, timeline, start, cid}], turn, startPlayer, startDone, round, phase, current, slot, guess, check, challenges: [{p, slot}], timerEnd, result, log, winner }`
+  - `S.settings`: `{ teams, target, market: 'ALL'|'DE'|'US'|'ADRIAN', difficulty: 'year'|'month', from, to, teamCount, players: [{name, avatar, team, cid}] }`
+    - `market` ist das Deck. Anzeigenamen stehen in `MARKETS`, Beschreibungen in `MARKET_INFO`.
+  - `S.game`: `{ teams, target, months, deck, discard, players: [{name, avatar, members, color, tokens, timeline, start, cid, crew?, cids?}], turn, startPlayer, startDone, round, phase, current, slot, guess, check, challenges: [{p, slot}], timerEnd, result, log, winner }`
 - **`U`** = reiner Oberflächenzustand (Modals, Drag, Animationen, Track-Cache), wird nicht gespeichert.
 - **Rendern:** `render()` baut die ganze Seite per `innerHTML` neu. Fokus und Textauswahl werden über Element-ids wiederhergestellt. Reihenfolge der Ansichten: Gast verbindet sich → `connectingView`, Einladungslink → `joinView`, `game` → `gameView`, `over` → `overView`, `room`/online → `roomView`, sonst `homeView`. Darüber `modals()` (Platz bearbeiten, Raumeinstellungen, Bildauswahl, Toast).
 - **Klicks:** Event-Delegation über `data-act="…"` → Objekt `ACTIONS`. Eingabefelder über `data-bind`. Aktionen in `HOST_ONLY` darf online nur der Host.
@@ -113,6 +117,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
+- Decks „Charts – 50 years“, „German charts“, „US charts“ und „Adrian's playlist“ (1.980 Songs, `playlist.js`), jeweils mit Beschreibung.
+- Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 

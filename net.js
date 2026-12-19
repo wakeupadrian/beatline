@@ -77,7 +77,7 @@ window.NET = (() => {
     leave() { if (role === 'host') pub('state', { closed: true }, true); setTimeout(disconnect, 300); role = 'local'; room = null; persist(); },
     publishState(obj) { pub('state', obj, true); },
     sendAction(obj) { pub('act', { ...obj, cid }); },
-    hello() { pub('hello', { cid, name, avatar }); },
+    hello(extra) { pub('hello', { ...(extra || {}), cid, name, avatar }); },
     inviteLink() { return location.origin + location.pathname + '?room=' + room; },
   };
 })();

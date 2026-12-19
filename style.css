@@ -628,6 +628,9 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
 .pmodal .modal-btns { max-width: 320px; }
 .pmodal .modal-btns .primary { flex: 1; }
 .rmodal .seg { display: flex; }
+.rmodal .seg-more { margin-top: -4px; }
+.rmodal .deck-info { font-size: 13px; line-height: 1.45; color: var(--ink-2); margin: 2px 0 12px; }
+.rmodal .deck-info b { color: var(--ink); }
 .rmodal { width: min(500px, calc(100vw - 28px)); }
 .rmodal .seg button { flex: 1; white-space: nowrap; padding: 8px 10px; }
 .av-modal { width: min(640px, calc(100vw - 28px)); }
@@ -659,3 +662,31 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
   .room-center .turntable { scale: .7; }
   .room-actions button { min-width: 0; flex: 1; }
 }
+
+/* Team-Modus: Teamfarbe am Platz, Teamwahl, Team-Platz im Spiel mit allen Bildern */
+.rseat.teamed .seat-av { box-shadow: 0 0 0 3px var(--pc), 0 0 0 5px var(--ink), 0 10px 18px -8px rgba(0,0,0,.55); }
+.rseat.teamed.me .seat-av { box-shadow: 0 0 0 3px var(--pc), 0 0 0 5px var(--ink), 0 0 0 8px var(--accent), 0 10px 18px -8px rgba(0,0,0,.55); }
+.rs-team { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; padding: 1px 8px; border-radius: 99px; background: var(--pc); color: #fff; margin-top: -2px; white-space: nowrap; }
+.team-seg button { position: relative; }
+.team-seg button::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--tc); margin-right: 6px; vertical-align: 0; }
+.team-seg button.sel { background: var(--tc); color: #fff; }
+.team-seg button.sel::before { background: #fff; }
+.pmodal .team-seg { display: flex; width: 100%; }
+.pmodal .team-seg button { flex: 1; padding: 8px 6px; }
+.team-row { display: flex; gap: 10px; align-items: center; margin-bottom: 4px; }
+.team-row .seg { margin: 4px 0; }
+.rmodal .team-row .seg { display: inline-flex; flex: 0 0 auto; }
+.rmodal .team-row .seg button { flex: none; padding: 8px 16px; }
+.crew { display: inline-flex; align-items: center; flex: none; }
+.crew .crew-av { margin-left: -12px; box-shadow: 0 0 0 2px var(--pc); }
+.crew .crew-av:first-child { margin-left: 0; }
+.plate .crew .crew-av { width: 32px; height: 32px; font-size: 13px; border-radius: 10px; margin-left: -10px; }
+.plate .crew .crew-av:first-child { margin-left: 0; }
+.fh-who .crew .crew-av { width: 26px; height: 26px; font-size: 11px; border-radius: 8px; margin-left: -8px; }
+.fh-who .crew .crew-av:first-child { margin-left: 0; }
+.fh-who .crew { margin-right: 8px; }
+.crew.rank-av { width: auto; height: auto; }
+.rank-av.crew .crew-av { width: 36px; height: 36px; font-size: 14px; border-radius: 11px; margin-left: -12px; }
+.rank-av.crew .crew-av:first-child { margin-left: 0; }
+.ranking.teams .rank { grid-template-columns: 290px 1fr; }
+@media (max-width: 760px) { .ranking.teams .rank { grid-template-columns: 1fr; } }

@@ -1,6 +1,6 @@
 # Jahrgang – the music timeline game
 
-A 30-second preview plays, you drag the card into your timeline and type title and artist. First to 10 cards in the right order wins. 2–8 players or teams, ~520 chart hits from Germany and the USA (1976–2025).
+A 30-second preview plays, you drag the card into your timeline and type title and artist. First to 10 cards in the right order wins. 2–8 players, solo or in up to 4 teams, ~520 chart hits from Germany and the USA (1976–2025).
 
 ## Start
 
@@ -21,7 +21,7 @@ Keep the Terminal window open while you play.
 - The turntable (switched off) is in the middle, with the seats around it. Every player sits there with picture and name.
 - **Local:** tap a free seat (**+**) to add a player: picture + name → **Take a seat**. Tap a player to edit or remove them.
 - **Online:** the room code is at the top left. **Copy invite link** and send it around. Whoever opens the link only sees their profile (picture + name) and **Join room**, then takes a seat at the table. The host can also fill free seats with players who play on the host's device.
-- **Room settings** (host only): Solo or Teams, difficulty (Year or Month/Year), songs (Germany + USA, Germany, USA), cards to win, from/to year.
+- **Room settings** (host only): Solo or Teams (2–4 teams, “Shuffle teams” spreads everyone evenly), difficulty (Year or Month/Year), deck (Charts – 50 years, German charts, US charts, Adrian's playlist – each with a short description and the number of songs), cards to win, from/to year.
 - **Start game** (host only) starts the game.
 
 ## Playing online
@@ -51,7 +51,8 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 
 ## Rules
 
-- 2–8 players or teams (team = shared timeline and tokens). The order is drawn at random, then it goes clockwise.
+- 2–8 players, solo or in teams. The order is drawn at random, then it goes clockwise.
+- **Teams:** up to 4 – red, blue, purple, green. In the waiting room everyone keeps their own seat and picture; tap your seat to pick your team (the host can also move people). In the game each team gets one seat with all member pictures, a shared timeline and shared tokens. Every member can drag and type on their own device. At least 2 teams need players to start.
 - Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
 - **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
 - Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
@@ -88,7 +89,7 @@ All songs are in `songs.js`, one line per song:
 [1983, "Nena", "99 Luftballons", "DE", 1],
 ```
 
-Year = year of first release · Charts: `DE`, `US` or `B` (both) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
+Year = year of first release · Charts: `DE`, `US`, `B` (both) or `A` (Adrian's playlist, in `playlist.js`) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
 The years come from my knowledge, not from a database – if a year looks wrong, fix it in the file.
 
 ## Files
@@ -102,7 +103,8 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `music.js` | Finds the previews and plays them |
 | `net.js` | Online rooms over HiveMQ |
 | `sfx.js` | Log-in and timer sounds |
-| `songs.js` | Song list |
+| `songs.js` | Song list (charts) |
+| `playlist.js` | Adrian's playlist (deck “Adrian's playlist”) |
 | `style.css` | Design |
 | `Jahrgang starten.command` | Starts the local server |
 
