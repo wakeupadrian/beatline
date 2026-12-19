@@ -16,7 +16,7 @@ Das Terminal-Fenster offen lassen, solange ihr spielt.
 3. **Link kopieren** und an deine Freunde schicken. Die öffnen den Link, tippen ihren Namen ein und klicken **Beitreten**.
 4. Sobald alle in der Liste stehen: Einstellungen wählen und **Spiel starten**.
 
-Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 5 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
+Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, zieht und tippt bei sich; die anderen sehen live mit und legen ihre Token in den 10 Sekunden auf ihrem eigenen Gerät. Wer zuerst liegt, hat die Lücke.
 
 - Kein Konto nötig. Die Züge laufen über einen kostenlosen, öffentlichen Nachrichten-Server (HiveMQ). Wer den Raum-Code kennt, könnte mitlesen – also nichts Geheimes in die Namen schreiben.
 - Seite neu geladen oder kurz offline? Einfach neu laden, man ist wieder drin.
@@ -36,7 +36,8 @@ Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, z
 
 - Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
 - Für die Runde Laptop oder Handy an eine Box hängen. „🔊 Ton testen“ auf der Startseite prüft, ob Sound kommt.
-- Der Song startet nach „Weiter“ von selbst. Falls der Browser das blockiert: einfach auf den Plattenspieler tippen. „↺“ spielt den Ausschnitt nochmal von vorn.
+- Der Song startet nach „Weiter“ von selbst und läuft in Schleife, bis aufgedeckt wird. Falls der Browser das blockiert: einfach auf den Plattenspieler tippen. „↺“ spielt den Ausschnitt nochmal von vorn.
+- Beim Einloggen und während der Token-Timer läuft, kommt ein kurzer Klang. Welcher, stellt jeder auf der Startseite unter „Musik“ für sich ein (je fünf zur Auswahl oder aus).
 - Titel und Interpret stehen nirgends, bis aufgedeckt wird.
 - Gibt es zu einem Song keinen Ausschnitt, wird er automatisch durch einen neuen ersetzt.
 
@@ -46,13 +47,17 @@ Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, z
 - Alle starten mit **1 Token** und einer **verdeckten Startkarte**. Reihum wird jede Startkarte abgespielt – Titel und Interpret richtig eintippen = +1 Token. Dann wird sie aufgedeckt.
 - **Dein Zug:** Song hören → die verdeckte Karte, die vor dir liegt, in deinen Zeitstrahl ziehen (die Nachbarkarten rutschen zur Seite) → Titel und Interpret eintippen → **Einloggen**.
 - Titel und Interpret richtig = +1 Token, egal ob die Position stimmt. Nur wer am Zug ist, kann so Token verdienen. Kein Token-Limit.
-- Nach dem Einloggen haben die anderen **5 Sekunden**: einen Token von ihrem Platz in die Lücke ziehen, wo der Song ihrer Meinung nach hingehört (oder Token antippen, dann Lücke). Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück. Hat niemand sonst einen Token, wird sofort aufgedeckt.
+- Nach dem Einloggen haben die anderen **10 Sekunden**: einen Token aus der Ablage rechts neben dem Zeitstrahl in die Lücke ziehen, wo der Song ihrer Meinung nach hingehört (oder Token antippen, dann Lücke). Wer zuerst auf einer Lücke liegt, hat sie – die anderen nehmen eine andere oder ziehen zurück. Hat niemand sonst einen Token, wird sofort aufgedeckt.
 - **Aufdecken:** Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst fliegt sie raus. Gelegte Token sind immer weg.
 - Token kann man nur zum Legen benutzen (kein Überspringen, kein Kaufen).
 - Gleiches Jahr wie eine liegende Karte? Darf davor oder dahinter.
 - Wer zuerst **10 Karten** hat (Startkarte zählt mit), gewinnt.
 
-**Wann zählt die Antwort?** Titel muss stimmen; beim Interpret reicht bei Features einer (beide gehen auch). Groß/klein, Akzente, Satzzeichen, „The“ und Zusätze in Klammern sind egal, kleine Tippfehler gehen durch (1 Buchstabe bei kurzen, 2 bei langen Namen).
+**Wann zählt die Antwort?** Großzügig, ähnlich wie bei Krillion:
+- Groß/klein, Akzente, Satzzeichen, „The“ und Zusätze in Klammern sind egal.
+- Tippfehler gehen durch: je länger der Name, desto mehr (bis 4 Buchstaben bei sehr langen). Gleich klingende Schreibweisen zählen auch („Depesh Mode“, „Gronemeier“, „Bohemian Rapsody“). Sehr kurze Wörter (bis 4 Buchstaben) müssen genau stimmen.
+- Beim Titel reicht der Anfang („Atemlos“, „Über sieben Brücken“) oder ein großer Teil.
+- Beim Interpret reicht Vor- oder Nachname („Kylie“, „Bourani“), bei Features einer der Artists.
 
 ## Songs anpassen
 

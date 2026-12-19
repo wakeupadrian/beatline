@@ -7,7 +7,7 @@ const card = id => { const s = SONGS[id]; return { id, y: s[0], a: s[1], t: s[2]
 const year = id => SONGS[id][0];
 
 const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
-const TIMER_MS = 5_000;
+const TIMER_MS = 10_000;
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -347,6 +347,7 @@ async function playCurrent(fromStart, quiet) {
 const VOL_KEY = 'jg.volume';
 let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
 MUSIC.setVolume(volume);
+SFX.setVolume(volume);
 
 function volumeSlider() {
   const pct = Math.round(volume * 100);
@@ -362,6 +363,7 @@ function setVolume(v, live) {
   volume = Math.max(0, Math.min(1, v));
   if (volume > 0) U.lastVolume = volume;
   MUSIC.setVolume(volume);
+  SFX.setVolume(volume);
   localStorage.setItem(VOL_KEY, String(volume));
   if (live) {
     // ohne kompletten Neuaufbau, damit der Regler beim Ziehen nicht springt
@@ -387,9 +389,9 @@ MUSIC.onChange(() => {
     const tt = $('.turntable');
     if (tt && S.game) {
       tt.classList.toggle('on', U.playing);
-      tt.dataset.act = U.playing ? 'pause' : 'play';
-      tt.title = U.playing ? 'Pause' : 'Abspielen';
-      tt.querySelector('.tt-btn').textContent = U.playing ? '❚❚' : '▶';
+      if (U.playing) delete tt.dataset.act; else tt.dataset.act = 'play';
+      tt.title = U.playing ? 'Läuft in Schleife' : 'Abspielen';
+      tt.querySelector('.tt-btn').textContent = U.playing ? '♪' : '▶';
       if (U.playing) tt.disabled = false;
       else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
     } else render();
@@ -433,6 +435,10 @@ const ACTIONS = {
   'replay'() { playCurrent(true); },
   'mute'() { setVolume(volume > 0 ? 0 : (U.lastVolume || 0.8)); },
   'pause'() { MUSIC.pause(); },
+  'sfx-test'(el) {
+    if (el.dataset.k === 'login') SFX.login();
+    else [0, 1, 2, 3].forEach(i => setTimeout(() => SFX.tick(i >= 2), i * 1000));
+  },
   async 'sound-test'() {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
@@ -612,6 +618,12 @@ document.addEventListener('change', e => {
   if (b === 'target') S.settings.target = +el.value;
   else if (b === 'from') S.settings.from = Math.min(+el.value, S.settings.to);
   else if (b === 'to') S.settings.to = Math.max(+el.value, S.settings.from);
+  else if (b === 'sfx-login' || b === 'sfx-tick') {
+    const k = b.slice(4);
+    SFX.set(k, el.value);
+    if (k === 'login') SFX.login(); else { SFX.tick(false); setTimeout(() => SFX.tick(false), 1000); setTimeout(() => SFX.tick(true), 2000); }
+    return;
+  }
   else return;
   render();
 });
@@ -644,7 +656,18 @@ document.addEventListener('pointerdown', e => {
   startDrag(src, e);
 });
 
-function realCards(tl) { return [...tl.querySelectorAll('.tcard[data-idx]')]; }
+function realCards(tl) { return [...tl.querySelectorAll(':scope > [data-idx]')]; }
+
+// Lage ohne laufende Animationen (getBoundingClientRect würde Zwischenstände mitmessen)
+function layoutCenterX(el, tl, tr) { return tr.left + el.offsetLeft + el.offsetWidth / 2; }
+
+// Großzügiges Ablagefeld: der ganze vordere Bereich plus etwas darüber
+function inZone(x, y) {
+  const f = $('.front');
+  if (!f) return false;
+  const r = f.getBoundingClientRect();
+  return y > r.top - 170 && y < r.bottom + 40 && x > r.left - 80 && x < r.right + 80;
+}
 
 function startDrag(src, e) {
   const tl = document.querySelector('.timeline[data-drop]');
@@ -656,15 +679,26 @@ function startDrag(src, e) {
   ghost.classList.remove('hand-card', 'settle', 'in-tl');
   ghost.classList.add('ghost-card');
   ghost.removeAttribute('data-drag');
+  ghost.removeAttribute('style');
   Object.assign(ghost.style, { left: home.left + 'px', top: home.top + 'px', width: w + 'px', height: h + 'px' });
   ghost.style.setProperty('--cw', w + 'px');
   document.body.appendChild(ghost);
-  const fromTimeline = src.classList.contains('in-tl');
-  src.classList.add(fromTimeline ? 'drag-gone' : 'drag-hidden');
   document.body.classList.add('is-dragging');
-  const ph = document.createElement('div');
-  ph.className = 'tcard placeholder';
-  U.drag = { ghost, ph, tl, zone: tl.closest('.tl-wrap') || tl, offX: e.clientX - home.left, offY: e.clientY - home.top, idx: null, lastX: e.clientX, tilt: 0, home };
+  const fromTimeline = src.classList.contains('in-tl');
+  let ph, idx = null;
+  if (fromTimeline) {
+    // Die Karte im Zeitstrahl wird selbst zum Platzhalter – nichts rutscht beim Anfassen
+    ph = src;
+    ph.className = 'tcard placeholder';
+    ph.removeAttribute('data-drag');
+    ph.innerHTML = '';
+    idx = S.game.slot;
+  } else {
+    src.classList.add('drag-hidden');
+    ph = document.createElement('div');
+    ph.className = 'tcard placeholder';
+  }
+  U.drag = { ghost, ph, tl, fromTimeline, offX: e.clientX - home.left, offY: e.clientY - home.top, idx, inside: fromTimeline, lastX: e.clientX, tilt: 0, home };
   buzz(8);
   requestAnimationFrame(() => ghost.classList.add('lifted'));
   dragMove(e);
@@ -674,45 +708,38 @@ function startDrag(src, e) {
 }
 
 // Wohin würde die Karte fallen? Nur waagerecht entscheiden – die Karten liegen in einer Reihe.
-function dropIndex(x, y, d) {
-  const zr = d.zone.getBoundingClientRect();
-  if (y < zr.top - 110 || y > zr.bottom + 40 || x < zr.left - 60 || x > zr.right + 60) return null;
+function dropIndex(x, d) {
   const cards = realCards(d.tl);
   if (!cards.length) return 0;
-  let best = null, bd = Infinity;
-  cards.forEach((c, i) => {
-    const r = c.getBoundingClientRect();
-    const cx = r.left + r.width / 2;
-    const dd = Math.abs(x - cx);
-    if (dd < bd) { bd = dd; best = { i, cx }; }
-  });
-  return x < best.cx ? best.i : best.i + 1;
+  const tr = d.tl.getBoundingClientRect();
+  let i = 0;
+  while (i < cards.length && layoutCenterX(cards[i], d.tl, tr) < x) i++;
+  return i;
+}
+
+function setSpacers(on) {
+  document.querySelectorAll('.front .tl-spacer').forEach(s => { s.style.display = on ? '' : 'none'; });
 }
 
 function movePlaceholder(idx) {
   const { tl, ph } = U.drag;
   const els = realCards(tl);
-  const before = els.map(el => el.getBoundingClientRect());
-  if (idx === null) ph.remove();
+  const before = els.map(el => el.offsetLeft);
+  if (idx === null) { ph.remove(); setSpacers(true); }
   else {
-    const ref = els[idx] || null;
-    if (ref) tl.insertBefore(ph, ref);
-    else tl.appendChild(ph);
-    ph.classList.remove('grow'); void ph.offsetWidth; ph.classList.add('grow');
+    const ref = els[idx] || tl.querySelector('.tl-spacer.end') || null;
+    const fresh = !ph.parentNode;
+    tl.insertBefore(ph, ref);
+    setSpacers(false);
+    if (fresh) { ph.classList.remove('grow'); void ph.offsetWidth; ph.classList.add('grow'); }
     buzz(4);
   }
   // FLIP: die Nachbarkarten weichen nach links und rechts aus
   els.forEach((el, k) => {
-    const a = before[k], b = el.getBoundingClientRect();
-    const dx = a.left - b.left, dy = a.top - b.top;
-    if (!dx && !dy) return;
-    el.style.transition = 'none';
-    el.style.transform = `translate(${dx}px, ${dy}px)`;
-    requestAnimationFrame(() => {
-      el.style.transition = 'transform .3s cubic-bezier(.2,.9,.25,1.15)';
-      el.style.transform = '';
-      setTimeout(() => { el.style.transition = ''; }, 320);
-    });
+    const dx = before[k] - el.offsetLeft;
+    if (!dx) return;
+    el.getAnimations().forEach(a => a.cancel());
+    el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.9,.3,1.05)' });
   });
 }
 
@@ -721,18 +748,22 @@ function dragMove(e) {
   if (!d) return;
   const vx = e.clientX - d.lastX;
   d.lastX = e.clientX;
-  d.tilt = Math.max(-14, Math.min(14, d.tilt * 0.7 + vx * 0.9));
+  d.tilt = Math.max(-12, Math.min(12, d.tilt * 0.7 + vx * 0.8));
   d.ghost.style.left = (e.clientX - d.offX) + 'px';
   d.ghost.style.top = (e.clientY - d.offY) + 'px';
   d.ghost.style.setProperty('--tilt', d.tilt.toFixed(1) + 'deg');
+  d.inside = inZone(e.clientX, e.clientY);
   // langer Zeitstrahl: am Rand mitscrollen
-  const zr = d.zone.getBoundingClientRect();
-  if (d.zone.scrollWidth > d.zone.clientWidth && e.clientY > zr.top - 110 && e.clientY < zr.bottom + 40) {
-    if (e.clientX < zr.left + 50) d.zone.scrollLeft -= 14;
-    else if (e.clientX > zr.right - 50) d.zone.scrollLeft += 14;
+  const zone = d.tl.closest('.tl-wrap');
+  if (zone && d.inside && zone.scrollWidth > zone.clientWidth) {
+    const zr = zone.getBoundingClientRect();
+    if (e.clientX < zr.left + 50) zone.scrollLeft -= 14;
+    else if (e.clientX > zr.right - 50) zone.scrollLeft += 14;
   }
-  const idx = dropIndex(e.clientX, e.clientY, d);
+  let idx = d.inside ? dropIndex(e.clientX, d) : null;
+  if (idx === null && d.fromTimeline) idx = d.idx; // Platzhalter bleibt liegen, bis man zurückkommt
   if (idx !== d.idx) { d.idx = idx; movePlaceholder(idx); }
+  d.ghost.classList.toggle('away', !d.inside);
 }
 
 function cleanupDrag() {
@@ -742,29 +773,33 @@ function cleanupDrag() {
   document.body.classList.remove('is-dragging');
   const d = U.drag;
   U.drag = null;
-  if (d) { d.ghost.remove(); d.ph.remove(); }
+  if (d) { d.ghost.remove(); if (!d.fromTimeline) d.ph.remove(); }
   U.renderPending = false;
+  // kurz kein Anheben beim Drüberfahren, damit nach dem Ablegen nichts zuckt
+  document.body.classList.add('calm');
+  clearTimeout(U.calmT);
+  U.calmT = setTimeout(() => document.body.classList.remove('calm'), 700);
   render();
 }
 
 function flyGhostTo(rect, done) {
   const g = U.drag.ghost;
-  g.classList.remove('lifted');
+  g.classList.remove('lifted', 'away');
   g.classList.add('landing');
   Object.assign(g.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px' });
   g.style.setProperty('--tilt', '0deg');
-  setTimeout(done, 260);
+  setTimeout(done, 150);
 }
 
 function dragEnd() {
   const d = U.drag;
   if (!d) return;
   const g = S.game;
-  if (d.idx === null) { dragCancel(); return; }
+  if (!d.inside || d.idx === null) { dragCancel(); return; }
   const target = d.ph.getBoundingClientRect();
   buzz(14);
   flyGhostTo(target, () => {
-    if (S.game === g) game('slot', { i: d.idx });
+    if (S.game === g && (!d.fromTimeline || d.idx !== g.slot)) game('slot', { i: d.idx });
     U.settle = true;
     cleanupDrag();
   });
@@ -788,7 +823,7 @@ function tokMove(e) {
   const d = U.tdrag;
   if (!d) return;
   if (!d.moved) {
-    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
     d.moved = true;
     d.home = d.chip.getBoundingClientRect();
     const gh = document.createElement('span');
@@ -800,24 +835,24 @@ function tokMove(e) {
     d.chip.style.visibility = 'hidden';
     document.body.classList.add('is-dragging');
     U.pending = null;
-    const tl = document.querySelector('.front .timeline');
+    const tl = $('.front .timeline');
     if (tl) tl.classList.add('tok-open');
     buzz(8);
   }
-  d.ghost.style.left = (e.clientX - 17) + 'px';
-  d.ghost.style.top = (e.clientY - 17) + 'px';
+  d.ghost.style.left = (e.clientX - 27) + 'px';
+  d.ghost.style.top = (e.clientY - 27) + 'px';
   let hot = null;
-  const zone = document.querySelector('.front .tl-wrap');
-  if (zone) {
-    const zr = zone.getBoundingClientRect();
-    if (e.clientY > zr.top - 100 && e.clientY < zr.bottom + 60) {
-      let bd = Infinity;
-      document.querySelectorAll('.front .tgap[data-gap]:not(.has)').forEach(gp => {
-        const r = gp.getBoundingClientRect();
-        const dd = Math.abs(e.clientX - (r.left + r.width / 2));
-        if (dd < bd) { bd = dd; hot = gp; }
-      });
-    }
+  const tl = $('.front .timeline');
+  const tray = $('.tok-tray');
+  const overTray = tray && (r => e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6)(tray.getBoundingClientRect());
+  if (tl && !overTray && inZone(e.clientX, e.clientY)) {
+    // nächste freie Lücke nach Lage ohne Animationen – kein Flackern
+    const tr = tl.getBoundingClientRect();
+    let bd = Infinity;
+    tl.querySelectorAll('.tgap[data-gap]:not(.has)').forEach(gp => {
+      const dd = Math.abs(e.clientX - layoutCenterX(gp, tl, tr));
+      if (dd < bd) { bd = dd; hot = gp; }
+    });
   }
   if (hot !== d.gap) {
     if (d.gap) d.gap.classList.remove('hot');
@@ -829,9 +864,9 @@ function tokMove(e) {
 function tokFly(x, y, done) {
   const d = U.tdrag;
   d.ghost.classList.remove('free');
-  d.ghost.style.left = (x - 17) + 'px';
-  d.ghost.style.top = (y - 17) + 'px';
-  setTimeout(done, 230);
+  d.ghost.style.left = (x - 27) + 'px';
+  d.ghost.style.top = (y - 27) + 'px';
+  setTimeout(done, 160);
 }
 
 function tokUp() {
@@ -968,8 +1003,14 @@ NET.on('state', msg => {
 // ---------- Timer ----------
 setInterval(() => {
   const g = S.game;
-  if (!g || S.screen !== 'game' || g.phase !== 'tokens') return;
+  if (!g || S.screen !== 'game' || g.phase !== 'tokens') { U.tickSec = null; return; }
   const left = Math.max(0, g.timerEnd - Date.now());
+  // jede volle Sekunde ein Schlag, die letzten drei dringlicher
+  const sec = Math.ceil(left / 1000);
+  if (sec !== U.tickSec) {
+    if (U.tickSec !== null && U.tickSec !== undefined && sec > 0 && !document.hidden) SFX.tick(sec <= 3);
+    U.tickSec = sec;
+  }
   if (left <= 0 && NET.role !== 'guest') { reveal(); render(); return; }
   const num = $('#timer-num'), arc = $('#timer-arc'), ring = $('.timer-ring');
   if (num) num.textContent = Math.ceil(left / 1000);
@@ -1141,7 +1182,18 @@ function soundPanel() {
     <p class="muted">Die Songs laufen direkt hier im Browser – je 30 Sekunden, meist der bekannteste Teil. Kein Konto, kein Abo, nichts einzurichten.</p>
     <p class="muted small">Für die Runde einfach Laptop oder Handy an eine Box hängen. Titel und Interpret werden nirgends angezeigt, bis aufgedeckt wird.</p>
     <div class="row"><button data-act="sound-test">🔊 Ton testen</button>${volumeSlider()}</div>
+    <div class="sfx-pick">
+      ${sfxSelect('login', 'Klang beim Einloggen', SFX.LOGIN)}
+      ${sfxSelect('tick', 'Klang beim Token-Timer', SFX.TICK)}
+    </div>
   </div>`;
+}
+
+function sfxSelect(kind, label, table) {
+  return `<label class="lbl">${label}
+    <span class="sfx-row"><select data-bind="sfx-${kind}">${Object.entries(table).map(([id, x]) => `<option value="${id}" ${SFX.get(kind) === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    <button type="button" class="icon" data-act="sfx-test" data-k="${kind}" title="Anhören" aria-label="Anhören">▶</button></span>
+  </label>`;
 }
 
 function setupView() {
@@ -1257,12 +1309,9 @@ function seatPos(k, n) {
 function seatHtml(g, i, k) {
   const P = g.players[i], active = i === g.turn, pos = seatPos(k, g.players.length);
   const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
-  const canDrag = g.phase === 'tokens' && !active && controls(i) && !placed && P.tokens > 0;
   const ini = esc(initials(P.name));
   let chips = '';
-  for (let j = 0; j < Math.min(P.tokens, 10); j++) {
-    chips += `<span class="chip ${canDrag ? 'drag-me' : ''} ${U.pending === i ? 'sel' : ''}" ${canDrag ? `data-drag="token" data-p="${i}" title="In eine Lücke ziehen" style="${phaseDelay(1500, j * 400)}"` : ''}>${ini}</span>`;
-  }
+  for (let j = 0; j < Math.min(P.tokens, 10); j++) chips += `<span class="chip">${ini}</span>`;
   if (P.tokens > 10) chips += `<span class="more">+${P.tokens - 10}</span>`;
   if (!P.tokens) chips = `<span class="no-tok">${placed ? 'Token liegt' : 'keine Token'}</span>`;
   const fan = active ? '' : `<div class="fan">${P.timeline.slice(-12).map(id => {
@@ -1289,10 +1338,10 @@ function turntable(g) {
   // nach dem Aufdecken liegt das Cover als Plattenlabel auf
   const cov = !hidden && g.current !== null && g.current >= 0 ? coverOf(g.current) : null;
   return `<div class="tt-col">
-    <button class="turntable ${on ? 'on' : ''}" data-act="${on ? 'pause' : 'play'}" ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Pause' : 'Abspielen'}" aria-label="${on ? 'Pause' : 'Song abspielen'}">
+    <button class="turntable ${on ? 'on' : ''}" ${on ? '' : 'data-act="play"'} ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Läuft in Schleife' : 'Abspielen'}" aria-label="${on ? 'Song läuft' : 'Song abspielen'}">
       <span class="platter"><span class="record" style="${phaseDelay(1800)}"><span class="label" ${cov ? `style="background:url('${esc(cov)}') center/cover"` : ''}></span></span></span>
       <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
-      <span class="tt-led"></span><span class="tt-btn">${on ? '❚❚' : '▶'}</span>
+      <span class="tt-led"></span><span class="tt-btn">${on ? '♪' : '▶'}</span>
     </button>
     <div class="tt-ctrl">
       <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="Von vorn" aria-label="Von vorn">↺</button>
@@ -1361,7 +1410,7 @@ function frontTimeline(g) {
       } else if (!r.activeOk && r.thief === null && i === r.correctSlot && rv.done) {
         html += `<div class="tgap hint" title="Hier wäre es richtig gewesen">hier</div>`;
       }
-      if (i < r.snap.length) html += faceCard(r.snap[i]);
+      if (i < r.snap.length) html += `<div class="slot">${faceCard(r.snap[i])}</div>`;
     }
     return `<div class="timeline">${html}</div>`;
   }
@@ -1389,7 +1438,7 @@ function frontTimeline(g) {
           : `<div class="tgap" data-gap="${i}"><span class="drop"></span></div>`;
       }
     }
-    if (i < tl.length) html += faceCard(tl[i], '', `data-idx="${i}"`);
+    if (i < tl.length) html += `<div class="slot" data-idx="${i}">${faceCard(tl[i])}</div>`;
   }
   return `<div class="timeline ${tokOpen ? 'tok-open' : ''}" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
 }
@@ -1416,7 +1465,7 @@ function frontControls(g) {
       const lying = others.some(i => controls(i) && g.challenges.some(c => c.p === i));
       let txt;
       if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: Tipp jetzt auf eine freie Lücke.</p>`;
-      else if (canAny) txt = `<p><b>Token legen!</b> Liegt ${esc(A.name)} falsch? Zieh einen Token von deinem Platz in die Lücke, wo der Song wirklich hingehört – oder Token antippen und dann die Lücke. Wer zuerst liegt, hat die Lücke.</p>`;
+      else if (canAny) txt = `<p><b>Token legen!</b> Liegt ${esc(A.name)} falsch? Zieh einen Token von rechts in die Lücke, wo der Song wirklich hingehört – oder Token antippen und dann die Lücke. Wer zuerst liegt, hat die Lücke.</p>`;
       else if (lying) txt = `<p><b>Dein Token liegt.</b> Antippen, um ihn zurückzuziehen.</p>`;
       else txt = `<p>${mine ? '<b>Eingeloggt!</b> ' : ''}Die anderen können jetzt Token gegen ${esc(A.name)} legen …</p>`;
       return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Alle fertig – aufdecken</button>`;
@@ -1433,16 +1482,45 @@ function frontControls(g) {
   return '';
 }
 
+// Die Token der Gegenspieler liegen groß neben dem Zeitstrahl – von hier zieht man sie in eine Lücke
+function tokenTray(g) {
+  if (!['place', 'tokens', 'result'].includes(g.phase)) return { html: '', cols: 0 };
+  const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
+  const cols = Math.ceil(others.length / 3);
+  const piles = others.map(i => {
+    const P = g.players[i], n = P.tokens, ini = esc(initials(P.name));
+    const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
+    const can = g.phase === 'tokens' && controls(i) && !placed && n > 0;
+    let stack = '';
+    const show = Math.min(n, 4);
+    for (let j = 0; j < show; j++) {
+      const top = j === show - 1;
+      stack += `<span class="chip big ${top && can ? 'drag-me' : ''} ${top && U.pending === i ? 'sel' : ''}" style="--j:${j};${top && can ? phaseDelay(1500) : ''}" ${top && can ? `data-drag="token" data-p="${i}" title="In eine Lücke ziehen"` : ''}>${ini}</span>`;
+    }
+    if (!n) stack = `<span class="chip big empty">${ini}</span>`;
+    const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
+    return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${P.color}" title="${esc(P.name)}: ${n} Token">
+      <div class="tok-stack" style="--h:${Math.max(1, show)}">${stack}</div>
+      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'liegt' : n + '×'}</b></div>
+    </div>`;
+  });
+  return { html: `<aside class="tok-tray" style="--cols:${cols}">${piles.join('')}</aside>`, cols };
+}
+
 function frontHtml(g) {
   const A = g.players[g.turn];
   const count = (g.phase === 'result' ? g.result.snap.length : A.timeline.length) + 2;
-  return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)}">
+  const tray = tokenTray(g);
+  return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
       <div class="fh-who"><span class="avatar">${esc(initials(A.name))}</span>Zeitstrahl von ${esc(A.name)}</div>
       <span class="muted small">${A.timeline.length}/${g.target} Karten · ${A.tokens} Token</span>
     </div>
-    <div class="tl-wrap">${frontTimeline(g)}</div>
-    <div class="axis"><span>älter</span><span>neuer</span></div>
+    <div class="tl-row">
+      <div class="tl-col"><div class="tl-wrap">${frontTimeline(g)}</div>
+      <div class="axis"><span>älter</span><span>neuer</span></div></div>
+      ${tray.html}
+    </div>
     <div class="front-foot">${frontControls(g)}</div>
   </section>`;
 }
@@ -1572,16 +1650,20 @@ function overView() {
   const sub = has ? `${g.target} Karten in der richtigen Reihenfolge – Respekt.` : 'Der Stapel ist leer.';
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
   return `<main class="over">
-    <div class="over-head">${vinylSvg(120, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
-    <section class="panel">
-      ${ranking.map(({ P }, r) => `<div class="rank" style="--pc:${P.color}">
-        <div class="rank-head"><span class="rank-n">${r + 1}.</span><span class="pdot" style="background:${P.color}"></span><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">(${esc(P.members)})</span>` : ''}<span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
+    <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
+    <section class="ranking">
+      ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${P.color}">
+        <div class="rank-side">
+          <span class="rank-n">${r + 1}.</span>
+          <span class="avatar rank-av">${esc(initials(P.name))}</span>
+          <div class="rank-txt"><b>${esc(P.name)}</b>${P.members ? `<span class="muted small">${esc(P.members)}</span>` : ''}<span class="muted small">${P.timeline.length} Karten · ${P.tokens} Token</span></div>
+        </div>
         <div class="mini-cards">${P.timeline.map(id => faceCard(id)).join('')}</div>
-      </div>`).join('')}
+      </article>`).join('')}
     </section>
-    ${NET.role === 'guest'
-      ? `<p class="muted center">Der Host kann eine neue Runde starten.</p>`
-      : `<div class="row center"><button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button></div>`}
+    <div class="over-actions">${NET.role === 'guest'
+      ? `<p class="muted">Der Host kann eine neue Runde starten.</p>`
+      : `<button class="primary big" data-act="again">Nochmal mit denselben Leuten</button><button class="ghost" data-act="to-setup">Zum Start</button>`}</div>
   </main>`;
 }
 
@@ -1589,9 +1671,20 @@ function modals() {
   return U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '';
 }
 
+function sfxOnPhase() {
+  const g = S.game;
+  if (!g || S.screen !== 'game') { U.sfxPhase = null; return; }
+  const key = phaseKey(g);
+  if (U.sfxKey === key) return;
+  const was = U.sfxPhase;
+  if (U.booted && !document.hidden && ((was === 'place' && g.phase !== 'place') || (was === 'start' && g.phase === 'start-result'))) SFX.login();
+  U.sfxPhase = g.phase; U.sfxKey = key;
+}
+
 function render() {
   save();
   publishIfHost();
+  sfxOnPhase();
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
   let view;
   if (NET.role === 'guest' && !U.netReady) view = connectingView();

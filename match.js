@@ -101,11 +101,84 @@ window.MATCH = (() => {
     return parts.length > 0 && parts.every(p => targets.some(t => close(p, t)));
   }
 
+  // ---------- Großzügige Prüfung fürs Raten (Vorbild: Krillion) ----------
+  // titleOk/artistOk oben bleiben streng – damit sucht music.js die richtigen Ausschnitte.
+  // Beim Raten zählt dagegen: ähnlich geschrieben, ein paar Tippfehler, Teilantworten.
+
+  // Wörter wie norm(), aber mit Leerzeichen; P!nk, Ke$ha und *NSYNC werden lesbar
+  function words(s, dropBrackets) {
+    let x = String(s).replace(/\$/g, 's').replace(/!/g, 'i').toLowerCase().replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (dropBrackets) x = x.replace(/\(.*?\)|\[.*?\]/g, ' ');
+    x = x.replace(/&/g, ' and ').replace(/\bund\b/g, 'and');
+    x = x.replace(/\bfeaturing\b.*$|\bfeat\.?\b.*$|\bft\.?\b.*$/, ' ');
+    x = x.replace(/'/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/^the\s+/, '');
+    return x ? x.split(' ') : [];
+  }
+  // Klang statt Schreibweise: ph=f, ck/c=k, z=s, y=i, ue=u, doppelte Buchstaben zählen einfach
+  const sound = x => x.replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k')
+    .replace(/qu/g, 'kw').replace(/z/g, 's').replace(/y/g, 'i').replace(/ie/g, 'i')
+    .replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u').replace(/h(?![aeiou])/g, '').replace(/(.)\1+/g, '$1');
+  // Mehr Tippfehler erlaubt als bei der strengen Prüfung
+  const looseTol = len => (len <= 4 ? 0 : len <= 6 ? 1 : len <= 10 ? 2 : len <= 16 ? 3 : 4);
+  function near(input, target) {
+    if (!input || !target) return false;
+    if (lev(input, target) <= looseTol(target.length)) return true;
+    const a = sound(input), b = sound(target);
+    return lev(a, b) <= looseTol(b.length);
+  }
+  const join = ws => ws.join('');
+
+  // Passt die Eingabe auf ein zusammenhängendes Stück, das genug vom Ganzen abdeckt?
+  // Der Anfang darf kürzer sein („Atemlos“), ein Stück aus der Mitte muss mehr abdecken
+  function nearPart(input, ws, share, startShare = share) {
+    const total = join(ws).length;
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i + 1; j <= ws.length; j++) {
+        const part = join(ws.slice(i, j));
+        const need = i === 0 ? Math.max(6, total * startShare) : Math.max(4, total * share);
+        if (part.length >= need && near(input, part)) return true;
+      }
+    }
+    return false;
+  }
+
+  function titleLoose(input, title) {
+    const ins = uniq([join(words(input, true)), join(words(input, false))]);
+    if (!ins.length || ins[0].length < 2) return false;
+    if (ins.some(i => titleTargets(title).some(t => near(i, t)))) return true;
+    // Teil des Titels, z. B. „Über sieben Brücken“ oder „Can't Get You Out“
+    const variants = [words(title, true), words(title, false), ...(TITLE_ALIASES[title] || []).map(t => words(t, false))];
+    return ins.some(i => i.length >= 4 && variants.some(ws => nearPart(i, ws, 0.55, 0.33)));
+  }
+
+  function artistPartOk(input, artist) {
+    if (!input) return false;
+    if (artistTargets(artist).some(t => near(input, t))) return true;
+    // Bei Personen reicht Vor- oder Nachname („Kylie“, „Bourani“), bei Bands ein großer Teil
+    const names = [...splitArtists(artist, true), ...(ARTIST_ALIASES[artist] || [])];
+    return names.some(n => {
+      const ws = words(n, false);
+      if (ws.length < 2) return false;
+      const last = ws[ws.length - 1];
+      return ws.some(w => (w.length >= 5 || (w === last && w.length >= 4)) && near(input, w))
+        || (input.length >= 4 && nearPart(input, ws, 0.5));
+    });
+  }
+
+  function artistLoose(input, artist) {
+    if (!String(input).trim()) return false;
+    if (artistPartOk(join(words(input, false)), artist)) return true;
+    // Mehrere Artists eingegeben: jeder muss stimmen (einer reicht, beide gehen auch)
+    const parts = splitArtists(input, false).map(p => join(words(p, false))).filter(Boolean);
+    return parts.length > 0 && parts.every(p => artistPartOk(p, artist));
+  }
+
   function check(guess, artist, title) {
-    const t = titleOk(guess.t || '', title);
-    const a = artistOk(guess.a || '', artist);
+    const t = titleLoose(guess.t || '', title);
+    const a = artistLoose(guess.a || '', artist);
     return { title: t, artist: a, ok: t && a };
   }
 
-  return { check, titleOk, artistOk, norm };
+  return { check, titleOk, artistOk, titleLoose, artistLoose, norm };
 })();

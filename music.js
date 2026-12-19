@@ -71,6 +71,7 @@ window.MUSIC = (() => {
   // ---- Abspielen ----
   const audio = new Audio();
   audio.preload = 'auto';
+  audio.loop = true; // Ausschnitt läuft in Schleife, bis aufgedeckt wird
   const listeners = new Set();
   const emit = () => listeners.forEach(fn => fn());
   ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'error'].forEach(ev => audio.addEventListener(ev, emit));
