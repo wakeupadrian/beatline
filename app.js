@@ -347,14 +347,16 @@ async function playCurrent(fromStart, quiet) {
 const VOL_KEY = 'jg.volume';
 let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
 MUSIC.setVolume(volume);
-SFX.setVolume(volume);
+SFX.onDuck((f, ms) => MUSIC.duck(f, ms));
 
-function volumeSlider() {
+const volIcon = pct => pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
+
+function volumeSlider(id = 'vol') {
   const pct = Math.round(volume * 100);
-  const icon = pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
-  return `<label class="vol" title="Lautstärke">
-    <button type="button" class="vol-icon" data-act="mute" aria-label="Stumm schalten">${icon}</button>
-    <input id="vol" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Lautstärke">
+  const icon = volIcon(pct);
+  return `<label class="vol" data-kind="song" title="Lautstärke Song">
+    <button type="button" class="vol-icon" data-act="mute" aria-label="Song stumm schalten">${icon}</button>
+    <input id="${id}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Lautstärke Song">
     <span class="vol-num">${pct}</span>
   </label>`;
 }
@@ -363,16 +365,15 @@ function setVolume(v, live) {
   volume = Math.max(0, Math.min(1, v));
   if (volume > 0) U.lastVolume = volume;
   MUSIC.setVolume(volume);
-  SFX.setVolume(volume);
   localStorage.setItem(VOL_KEY, String(volume));
   if (live) {
     // ohne kompletten Neuaufbau, damit der Regler beim Ziehen nicht springt
-    document.querySelectorAll('.vol').forEach(el => {
+    document.querySelectorAll('.vol[data-kind="song"]').forEach(el => {
       const pct = Math.round(volume * 100);
       const inp = el.querySelector('input'); if (inp && document.activeElement !== inp) inp.value = pct;
       if (inp) inp.style.setProperty('--v', pct + '%');
       el.querySelector('.vol-num').textContent = pct;
-      el.querySelector('.vol-icon').textContent = pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
+      el.querySelector('.vol-icon').textContent = volIcon(pct);
     });
   }
 }
@@ -424,6 +425,12 @@ const ACTIONS = {
   'set-market'(el) { S.settings.market = el.dataset.v; },
   'start'() { startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
+  'settings'() { U.settingsOpen = !U.settingsOpen; },
+  'sfx-test'(el) {
+    if (el.dataset.k === 'login') SFX.login();
+    else [0, 1, 2].forEach(i => setTimeout(() => SFX.tick(i === 2), i * 700));
+    return false;
+  },
 
   // Musik
   'play'() {
@@ -435,10 +442,6 @@ const ACTIONS = {
   'replay'() { playCurrent(true); },
   'mute'() { setVolume(volume > 0 ? 0 : (U.lastVolume || 0.8)); },
   'pause'() { MUSIC.pause(); },
-  'sfx-test'(el) {
-    if (el.dataset.k === 'login') SFX.login();
-    else [0, 1, 2, 3].forEach(i => setTimeout(() => SFX.tick(i >= 2), i * 1000));
-  },
   async 'sound-test'() {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
@@ -610,6 +613,14 @@ document.addEventListener('input', e => {
   else if (b === 'guess-t') U.guess.t = el.value;
   else if (b === 'guess-a') U.guess.a = el.value;
   else if (b === 'volume') setVolume(+el.value / 100, true);
+  else if (b === 'sfxvol') {
+    const k = el.dataset.k, pct = +el.value;
+    SFX.setLevel(k, pct / 100);
+    const box = el.closest('.vol');
+    el.style.setProperty('--v', pct + '%');
+    box.querySelector('.vol-num').textContent = pct;
+    box.querySelector('.vol-icon').textContent = volIcon(pct);
+  }
   else if (b === 'netname') { U.netName = el.value; localStorage.setItem('jg.name', el.value); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
 });
@@ -618,16 +629,12 @@ document.addEventListener('change', e => {
   if (b === 'target') S.settings.target = +el.value;
   else if (b === 'from') S.settings.from = Math.min(+el.value, S.settings.to);
   else if (b === 'to') S.settings.to = Math.max(+el.value, S.settings.from);
-  else if (b === 'sfx-login' || b === 'sfx-tick') {
-    const k = b.slice(4);
-    SFX.set(k, el.value);
-    if (k === 'login') SFX.login(); else { SFX.tick(false); setTimeout(() => SFX.tick(false), 1000); setTimeout(() => SFX.tick(true), 2000); }
-    return;
-  }
+  else if (b === 'sfxvol') { if (el.dataset.k === 'login') SFX.login(); else SFX.tick(false); return; }
   else return;
   render();
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && U.settingsOpen) { U.settingsOpen = false; render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { ACTIONS['room-join'](); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
     const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
@@ -1106,6 +1113,29 @@ function roomChip() {
   return `<span class="room-chip ${NET.status}"><span class="net-dot"></span>Raum ${esc(NET.room)}${NET.role === 'host' ? ' · Host' : ''}</span>`;
 }
 
+function sfxSlider(kind, label) {
+  const pct = Math.round(SFX.level(kind) * 100);
+  return `<div class="set-row"><span class="set-lbl">${label}</span>
+    <label class="vol" data-kind="${kind}">
+      <span class="vol-icon" aria-hidden="true">${volIcon(pct)}</span>
+      <input id="sfxvol-${kind}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="sfxvol" data-k="${kind}" style="--v:${pct}%" aria-label="Lautstärke ${label}">
+      <span class="vol-num">${pct}</span>
+    </label>
+    <button type="button" class="icon" data-act="sfx-test" data-k="${kind}" title="Anhören" aria-label="${label} anhören">▶</button></div>`;
+}
+
+function settingsPop() {
+  if (!U.settingsOpen) return '';
+  return `<div class="pop-back" data-act="settings"></div>
+  <div class="settings-pop" role="dialog" aria-label="Einstellungen">
+    <div class="set-head"><h3>Einstellungen</h3><button class="icon ghost" data-act="settings" aria-label="Schließen">✕</button></div>
+    <div class="set-row"><span class="set-lbl">Song</span>${volumeSlider('vol-set')}<span class="set-pad"></span></div>
+    ${sfxSlider('login', 'Einloggen')}
+    ${sfxSlider('tick', 'Timer')}
+    <p class="muted small">Gilt nur auf diesem Gerät.</p>
+  </div>`;
+}
+
 function header() {
   let btn = '';
   if (NET.role === 'guest') btn = `<button class="ghost small" data-act="leave-room">Raum verlassen</button>`;
@@ -1113,8 +1143,8 @@ function header() {
   const dark = theme === 'dark';
   return `<header class="top">
     <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Jahrgang</span><span class="brand-sub">das Musik-Zeitstrahl-Spiel</span></div>
-    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Heller Modus' : 'Dunkler Modus'}" aria-label="${dark ? 'Heller Modus' : 'Dunkler Modus'}">${dark ? '☀' : '☾'}</button></div>
-  </header>`;
+    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Einstellungen" aria-label="Einstellungen">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Heller Modus' : 'Dunkler Modus'}" aria-label="${dark ? 'Heller Modus' : 'Dunkler Modus'}">${dark ? '☀' : '☾'}</button></div>
+  </header>${settingsPop()}`;
 }
 
 function onlinePanel() {
@@ -1182,19 +1212,9 @@ function soundPanel() {
     <p class="muted">Die Songs laufen direkt hier im Browser – je 30 Sekunden, meist der bekannteste Teil. Kein Konto, kein Abo, nichts einzurichten.</p>
     <p class="muted small">Für die Runde einfach Laptop oder Handy an eine Box hängen. Titel und Interpret werden nirgends angezeigt, bis aufgedeckt wird.</p>
     <div class="row"><button data-act="sound-test">🔊 Ton testen</button>${volumeSlider()}</div>
-    <div class="sfx-pick">
-      ${sfxSelect('login', 'Klang beim Einloggen', SFX.LOGIN)}
-      ${sfxSelect('tick', 'Klang beim Token-Timer', SFX.TICK)}
-    </div>
   </div>`;
 }
 
-function sfxSelect(kind, label, table) {
-  return `<label class="lbl">${label}
-    <span class="sfx-row"><select data-bind="sfx-${kind}">${Object.entries(table).map(([id, x]) => `<option value="${id}" ${SFX.get(kind) === id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-    <button type="button" class="icon" data-act="sfx-test" data-k="${kind}" title="Anhören" aria-label="Anhören">▶</button></span>
-  </label>`;
-}
 
 function setupView() {
   const st = S.settings;

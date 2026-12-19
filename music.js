@@ -90,7 +90,18 @@ window.MUSIC = (() => {
     duration: isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30,
     src: audio.src,
   });
-  const setVolume = v => { audio.volume = Math.max(0, Math.min(1, v)); };
+  // Lautstärke mit kurzem Absenken, solange ein Klang spielt
+  let vol = 1, duckF = 1, duckT = null, fadeT = null;
+  const apply = () => { audio.volume = Math.max(0, Math.min(1, vol * duckF)); };
+  const setVolume = v => { vol = Math.max(0, Math.min(1, v)); apply(); };
+  function duck(factor, ms) {
+    clearTimeout(duckT); clearInterval(fadeT);
+    duckF = Math.min(duckF, factor); apply();
+    duckT = setTimeout(() => {
+      // sanft zurück, damit es nicht ruckt
+      fadeT = setInterval(() => { duckF = Math.min(1, duckF + 0.12); apply(); if (duckF >= 1) clearInterval(fadeT); }, 30);
+    }, ms);
+  }
 
-  return { resolve, play, preload, pause, stop, state, setVolume, onChange: fn => listeners.add(fn) };
+  return { resolve, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
 })();

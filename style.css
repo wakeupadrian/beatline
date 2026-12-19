@@ -457,13 +457,9 @@ button.tgap.has { cursor: pointer; }
 .mini-cards { display: flex; gap: 7px; flex-wrap: wrap; --cw: 74px; min-width: 0; }
 .over-actions { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; margin: 22px 0 10px; }
 .over-actions p { margin: 0; }
-.sfx-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
-.sfx-row { display: flex; gap: 6px; }
-.sfx-row select { flex: 1; min-width: 0; }
 @media (max-width: 760px) {
   .rank { grid-template-columns: 1fr; gap: 10px; }
   .mini-cards { --cw: 70px; }
-  .sfx-pick { grid-template-columns: 1fr; }
   .tl-row { flex-direction: column; align-items: stretch; }
   .tok-tray { border-left: 0; border-top: 1.5px dashed var(--line); padding: 10px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
 }
@@ -526,3 +522,20 @@ code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
   .front { --cw: 88px; padding: 10px 12px 14px; }
   .fh-who { font-size: 18px; }
 }
+
+/* Einstellungen oben rechts */
+.theme-btn.on { background: var(--accent-soft); }
+.pop-back { position: fixed; inset: 0; z-index: 64; background: transparent; }
+.settings-pop {
+  position: fixed; z-index: 65; top: 62px; right: max(14px, calc((100vw - 1240px) / 2 + 14px)); width: min(400px, calc(100vw - 28px));
+  background: var(--card); border: 1.5px solid var(--ink); border-radius: var(--radius); padding: 14px 16px 10px; box-shadow: 0 18px 40px -12px rgba(0,0,0,.45);
+  animation: pop-in .18s cubic-bezier(.2,.9,.3,1.2); transform-origin: top right;
+}
+@keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+.set-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.set-head h3 { margin: 0; }
+.set-row { display: grid; grid-template-columns: 82px 1fr 36px; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.set-lbl { font-weight: 800; font-size: 14px; }
+.set-row .vol { width: 100%; }
+.set-row .vol input[type=range] { flex: 1; width: auto; min-width: 0; }
+.settings-pop > p { margin: 6px 0 0; }

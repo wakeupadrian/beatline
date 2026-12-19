@@ -37,7 +37,7 @@ Jeder spielt auf seinem eigenen Gerät und hört die Songs dort. Wer dran ist, z
 - Die Ausschnitte (je 30 Sekunden) kommen über die öffentliche Apple-Musiksuche und laufen direkt im Browser. Kein Konto, kein Abo, nichts einzurichten – nur Internet.
 - Für die Runde Laptop oder Handy an eine Box hängen. „🔊 Ton testen“ auf der Startseite prüft, ob Sound kommt.
 - Der Song startet nach „Weiter“ von selbst und läuft in Schleife, bis aufgedeckt wird. Falls der Browser das blockiert: einfach auf den Plattenspieler tippen. „↺“ spielt den Ausschnitt nochmal von vorn.
-- Beim Einloggen und während der Token-Timer läuft, kommt ein kurzer Klang. Welcher, stellt jeder auf der Startseite unter „Musik“ für sich ein (je fünf zur Auswahl oder aus).
+- Beim Einloggen kommt ein kurzer Arcade-Klang, während der Token-Timer läuft, piept es jede Sekunde (die letzten 3 Sekunden höher). Leiser wird beides mit dem Lautstärkeregler.
 - Titel und Interpret stehen nirgends, bis aufgedeckt wird.
 - Gibt es zu einem Song keinen Ausschnitt, wird er automatisch durch einen neuen ersetzt.
 
