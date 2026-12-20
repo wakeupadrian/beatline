@@ -21,7 +21,7 @@ Keep the Terminal window open while you play.
 - The turntable (switched off) is in the middle, with the seats around it. Every player sits there with picture and name.
 - **Local:** tap a free seat (**+**) to add a player: picture + name → **Take a seat**. Tap a player to edit or remove them.
 - **Online:** the room code is at the top left. **Copy invite link** and send it around. Whoever opens the link only sees their profile (picture + name) and **Join room**, then takes a seat at the table. The host can also fill free seats with players who play on the host's device.
-- **Room settings** (host only): Solo or Teams (2–4 teams, “Shuffle teams” spreads everyone evenly), difficulty (Year or Month/Year), deck (Charts – 50 years, German charts, US charts, Adrian's playlist – each with a short description and the number of songs), cards to win, from/to year.
+- **Room settings** (host only): Solo or Teams (2–4 teams, “Shuffle teams” spreads everyone evenly), difficulty (Year or Month/Year), deck (Charts – 50 years, German charts, US charts, Adrian's playlist, Hiphop & RnB – each with a short description and the number of songs), cards to win, from/to year.
 - **Start game** (host only) starts the game.
 
 ## Playing online
@@ -89,7 +89,7 @@ All songs are in `songs.js`, one line per song:
 [1983, "Nena", "99 Luftballons", "DE", 1],
 ```
 
-Year = year of first release · Charts: `DE`, `US`, `B` (both) or `A` (Adrian's playlist, in `playlist.js`) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
+Year = year of first release · Charts: `DE`, `US`, `B` (both) `A` (Adrian's playlist, in `playlist.js`) or `H` (Hiphop & RnB, in `hiphop.js`) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
 The years come from my knowledge, not from a database – if a year looks wrong, fix it in the file.
 
 ## Files
@@ -105,6 +105,7 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `sfx.js` | Log-in and timer sounds |
 | `songs.js` | Song list (charts) |
 | `playlist.js` | Adrian's playlist (deck “Adrian's playlist”) |
+| `hiphop.js` | Deck “Hiphop & RnB” (own songs plus songs from Adrian's playlist, listed by Apple id) |
 | `style.css` | Design |
 | `Beatline starten.command` | Starts the local server |
 

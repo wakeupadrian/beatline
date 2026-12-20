@@ -42,6 +42,26 @@ function shuffleTeams(st) {
   const n = teamCount(st);
   shuffle(st.players.map((_, i) => i)).forEach((pi, k) => { st.players[pi].team = k % n; });
 }
+// Deck „Hiphop & RnB“ (hiphop.js): eigene Songs mit Charts-Feld "H" plus die über ihre Apple-id
+// gelisteten Songs aus Adrian's playlist (HIPHOP_FROM_PLAYLIST). Gleiche Apple-id nur einmal.
+const HIPHOP = (() => {
+  const want = new Set(window.HIPHOP_FROM_PLAYLIST || []), seen = new Set(), ids = new Set();
+  SONGS.forEach((s, i) => {
+    if (s[3] === 'H') ids.add(i);
+    else if (s[3] === 'A' && want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+  });
+  return ids;
+})();
+// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, Chart-Decks ohne beide
+function inDeck(market, s, i) {
+  if (market === 'HIPHOP') return HIPHOP.has(i);
+  if (s[3] === 'H') return false;
+  if ((market === 'ADRIAN') !== (s[3] === 'A')) return false;
+  if (market === 'DE' && s[3] === 'US') return false;
+  if (market === 'US' && s[3] === 'DE') return false;
+  return true;
+}
+const deckFamily = m => (m === 'ADRIAN' || m === 'HIPHOP' ? m : 'CHARTS');
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -110,10 +130,7 @@ function poolFor(st) {
   const ids = [];
   SONGS.forEach((s, i) => {
     if (s[0] < st.from || s[0] > st.to) return;
-    // „A“ = Adrian's playlist (playlist.js): nur in dieser Auswahl, die Chart-Auswahlen ohne sie
-    if ((st.market === 'ADRIAN') !== (s[3] === 'A')) return;
-    if (st.market === 'DE' && s[3] === 'US') return;
-    if (st.market === 'US' && s[3] === 'DE') return;
+    if (!inDeck(st.market, s, i)) return;
     if (st.difficulty === 'month' && !s[4]) return;
     ids.push(i);
   });
@@ -602,9 +619,9 @@ const ACTIONS = {
   'set-market'(el) {
     const st = S.settings, was = st.market;
     st.market = MARKETS[el.dataset.v] ? el.dataset.v : 'ALL';
-    // Zwischen Charts und Playlist gewechselt: Jahre auf den Bereich der neuen Auswahl setzen
-    if ((was === 'ADRIAN') !== (st.market === 'ADRIAN')) {
-      const ys = SONGS.filter(s => (s[3] === 'A') === (st.market === 'ADRIAN')).map(s => s[0]);
+    // Zwischen Charts, Playlist und Hiphop & RnB gewechselt: Jahre auf den Bereich der neuen Auswahl setzen
+    if (deckFamily(was) !== deckFamily(st.market)) {
+      const ys = SONGS.filter((s, i) => inDeck(st.market, s, i)).map(s => s[0]);
       if (ys.length) { st.from = Math.min(...ys); st.to = Math.max(...ys); }
     }
   },
@@ -1479,12 +1496,13 @@ function idleTurntable() {
   </div>`;
 }
 
-const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist" };
+const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB' };
 const MARKET_INFO = {
   ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
   DE: 'Hits from the German charts since 1976 – from Schlager and Neue Deutsche Welle to Deutschrap.',
   US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
   ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
+  HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
 };
 function settingsSummary(st) {
   const m = MARKETS[st.market] || MARKETS.ALL;
@@ -1606,6 +1624,7 @@ function roomSettingsModal() {
     </div>
     ${SONGS.some(s => s[3] === 'A') ? `<div class="seg seg-more">
       <button class="${st.market === 'ADRIAN' ? 'sel' : ''}" data-act="set-market" data-v="ADRIAN">${MARKETS.ADRIAN}</button>
+      ${HIPHOP.size ? `<button class="${st.market === 'HIPHOP' ? 'sel' : ''}" data-act="set-market" data-v="HIPHOP">${MARKETS.HIPHOP}</button>` : ''}
     </div>` : ''}
     <div class="opts">
       <label class="lbl">Cards to win
