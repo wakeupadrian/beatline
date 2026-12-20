@@ -105,6 +105,13 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
 - Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
 
+## Song-Suche und Songwünsche
+
+- **Suchleiste** „Is my song in Beatline?“ auf dem Startbildschirm und im Warteraum (`songCheck()` in `app.js`): sucht in allen Decks, zeigt bis zu 5 Treffer mit den Decks, in denen der Song ist (`songIndex()` fasst gleiche Songs aus mehreren Dateien zusammen). Ohne Treffer oder „Not the one you mean?“ → **Suggest**.
+- **Wunsch abschicken:** `NET.wish(text)` legt ihn als retained Nachricht auf einem eigenen Topic `jahrgang-q7x2k/wishes/v1/<zufällig>` beim HiveMQ-Broker ab. Kein Schlüssel im Spiel-Code.
+- **Abholen:** Die GitHub Action `.github/workflows/songwuensche.yml` läuft alle 6 Stunden (oder von Hand unter „Actions“), holt mit `.github/scripts/songwuensche.py` alle Wünsche, hängt neue als `- [ ] Datum · \`Wunsch\`` an `SONGWUENSCHE.md` an, pusht auf `main` und löscht die Wünsche danach auf dem Broker. Doppelte Wünsche werden nur einmal eingetragen.
+- Grenzen: Der Broker garantiert nicht, dass retained Nachrichten liegen bleiben; Wünsche sind öffentlich lesbar. GitHub schaltet zeitgesteuerte Actions nach 60 Tagen ohne Aktivität im Repo ab (unter „Actions“ wieder einschalten).
+
 ## localStorage-Schlüssel
 
 `jg.state.v2` (Spiel), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.

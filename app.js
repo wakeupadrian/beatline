@@ -112,6 +112,9 @@ const U = {
   booted: false,
   turnSig: null, lastTurn: null, lastN: 0, turnAnim: null,
   ringRot: 0, ringFrom: 0,
+  songQ: '',            // Suchleiste „Is my song in Beatline?“
+  songSent: new Set(),  // schon geschickte Songwünsche (diese Sitzung)
+  songBusy: false,
 };
 
 function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
@@ -628,6 +631,7 @@ const ACTIONS = {
   'set-diff'(el) { S.settings.difficulty = el.dataset.v === 'month' ? 'month' : 'year'; },
   'start'() { U.modal = null; startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
+  'suggest-song'() { suggestSong(); },
   'settings'() { U.settingsOpen = !U.settingsOpen; },
   'sfx-test'(el) {
     if (el.dataset.k === 'login') SFX.login();
@@ -826,6 +830,7 @@ document.addEventListener('input', e => {
   else if (b === 'draft-name') { if (U.draft) U.draft.name = el.value; }
   else if (b === 'draft-members') { if (U.draft) U.draft.members = el.value; }
   else if (b === 'av-search') { U.avQuery = el.value; render(); }
+  else if (b === 'songq') { U.songQ = el.value; render(); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
 });
 document.addEventListener('change', e => {
@@ -1447,6 +1452,7 @@ function homeView() {
           <button data-act="join-room">Join</button>
         </div>
       </div>
+      ${songCheck()}
       <section class="rules">
         <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} How to play</button>
         ${U.rulesOpen ? rulesHtml() : ''}
@@ -1457,6 +1463,71 @@ function homeView() {
       ${profileFields(PROFILE, 'me-name', 'me-name', 'me')}
     </section>
   </main>`;
+}
+
+// ---------- Song-Suche: „Is my song in Beatline?“ (Start und Warteraum) ----------
+// Sucht in allen Decks. Gleicher Song in mehreren Decks (z. B. Charts und Adrian's playlist) = eine Zeile.
+let SONG_INDEX = null;
+function songIndex() {
+  if (SONG_INDEX) return SONG_INDEX;
+  const byKey = new Map();
+  SONGS.forEach((s, i) => {
+    const key = MATCH.norm(s[2], true) + '|' + MATCH.norm(s[1]);
+    let e = byKey.get(key);
+    if (!e) { e = { title: s[2], artist: s[1], year: s[0], hay: MATCH.norm(s[2]) + '|' + MATCH.norm(s[1]), t: MATCH.norm(s[2]), decks: new Set() }; byKey.set(key, e); }
+    Object.keys(MARKETS).forEach(m => { if (inDeck(m, s, i)) e.decks.add(m); });
+  });
+  SONG_INDEX = [...byKey.values()];
+  return SONG_INDEX;
+}
+const songWords = q => q.split(/\s+/).map(w => MATCH.norm(w)).filter(Boolean);
+// Jedes getippte Wort muss in Titel oder Interpret vorkommen. Titel, die mit der Eingabe beginnen, zuerst.
+function findSongs(q) {
+  const words = songWords(q);
+  if (!words.length || words.join('').length < 3) return null;
+  const joined = words.join('');
+  return songIndex().filter(e => words.every(w => e.hay.includes(w)))
+    .map(e => ({ e, r: e.t.startsWith(joined) ? 0 : e.hay.includes(joined) ? 1 : 2 }))
+    .sort((a, b) => a.r - b.r || a.e.year - b.e.year)
+    .map(x => x.e);
+}
+const wishKey = q => songWords(q).join(' ');
+
+function songCheck() {
+  const q = U.songQ || '';
+  const hits = findSongs(q);
+  let out = '';
+  if (hits && hits.length) {
+    const rows = hits.slice(0, 5).map(e => `<li class="sc-hit">
+        <span class="sc-song"><b>${esc(e.title)}</b><span>${esc(e.artist)} · ${e.year}</span></span>
+        <span class="sc-decks">${Object.keys(MARKETS).filter(m => e.decks.has(m)).map(m => `<span class="tag">${esc(MARKETS[m])}</span>`).join('')}</span>
+      </li>`).join('');
+    const more = hits.length > 5 ? `<p class="muted small">+ ${hits.length - 5} more – type more to narrow it down.</p>` : '';
+    out = `<ul class="sc-list">${rows}</ul>${more}${wishBox(q, 'Not the one you mean?')}`;
+  } else if (hits) {
+    out = `<p class="sc-none"><b>Not in Beatline yet.</b></p>${wishBox(q, '')}`;
+  }
+  return `<section class="song-check">
+    <label class="lbl" for="song-q">Is my song in Beatline?</label>
+    <input id="song-q" class="song-q" type="search" data-bind="songq" value="${esc(q)}" maxlength="120" placeholder="Song title or artist …" autocomplete="off" spellcheck="false" enterkeyhint="search">
+    ${out}
+  </section>`;
+}
+function wishBox(q, lead) {
+  if (U.songSent.has(wishKey(q))) return `<p class="sc-wish sent">✓ Thanks! Your wish is on our list.</p>`;
+  return `<p class="sc-wish">${lead ? esc(lead) + ' ' : ''}<button class="small" data-act="suggest-song" ${U.songBusy ? 'disabled' : ''}>${U.songBusy ? 'Sending …' : `Suggest “${esc(q.trim())}”`}</button></p>`;
+}
+// Wunsch über den MQTT-Broker an uns Devs; eine GitHub Action schreibt ihn in SONGWUENSCHE.md
+function suggestSong() {
+  const q = (U.songQ || '').replace(/\s+/g, ' ').trim().slice(0, 120), key = wishKey(q);
+  if (U.songBusy || key.length < 3 || U.songSent.has(key)) return;
+  if (U.songSent.size >= 10) { toast('That is enough wishes for now – thanks!'); return; }
+  U.songBusy = true;
+  render();
+  NET.wish(q)
+    .then(() => { U.songSent.add(key); })
+    .catch(e => toast(e.message, 'error'))
+    .finally(() => { U.songBusy = false; render(); });
 }
 
 // Wer über einen Einladungslink kommt, sieht nur sein Profil und „Join room“
@@ -1555,6 +1626,7 @@ function roomView() {
     </section>
     ${actions}
     <p class="muted small room-sum">${settingsSummary(st)}</p>
+    <div class="room-songs">${songCheck()}</div>
   </main>`;
 }
 
