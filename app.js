@@ -114,6 +114,43 @@ const U = {
   ringRot: 0, ringFrom: 0,
 };
 
+// ---------- Seiten-Zoom ----------
+// Statt Cmd +/– passt sich die Seite selbst ans Fenster an: Jede Ansicht braucht etwa ZOOM_H px Höhe
+// (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Zeitstrahl). Zu niedrige Fenster (Laptop, iPad quer)
+// werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
+// aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
+const ZOOM_H = { game: 1090, room: 730, home: 600 };
+const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
+let ZOOM = 1, zoomSig = '';
+function zoomHeight() { // gleiche Reihenfolge wie in render()
+  if (NET.role === 'guest' && !U.netReady) return ZOOM_H.home;
+  if (NET.role === 'local' && U.joinCode) return ZOOM_H.home;
+  if (S.screen === 'game' && S.game) return ZOOM_H.game;
+  if (S.screen === 'home' && NET.role === 'local') return ZOOM_H.home;
+  return ZOOM_H.room;
+}
+function fitZoom() {
+  const w = innerWidth, h = innerHeight; // Bildschirm-px, hängen nicht vom CSS-Zoom ab
+  let z = w <= ZOOM_PHONE ? 1 : Math.min(h / zoomHeight(), Math.max(1, w / ZOOM_W));
+  z = Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)) * 100) / 100;
+  const sig = `${z}|${w}|${h}`;
+  if (sig === zoomSig) return;
+  zoomSig = sig;
+  ZOOM = z;
+  const root = document.documentElement.style;
+  root.zoom = z === 1 ? '' : String(z);
+  // vh/vw würden mitgezoomt; style.css rechnet darum mit diesen Werten
+  root.setProperty('--vh', (h / z / 100) + 'px');
+  root.setProperty('--vw', (w / z / 100) + 'px');
+}
+// getBoundingClientRect und clientX liefern Bildschirm-px. Die Spiel-Logik rechnet in CSS-px der Seite,
+// darum durch den Zoom teilen (bei ZOOM = 1 ändert sich nichts).
+function box(el) {
+  const r = el.getBoundingClientRect();
+  return { left: r.left / ZOOM, top: r.top / ZOOM, right: r.right / ZOOM, bottom: r.bottom / ZOOM, width: r.width / ZOOM, height: r.height / ZOOM };
+}
+const ptX = e => e.clientX / ZOOM, ptY = e => e.clientY / ZOOM;
+
 function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
 function loadLocal() { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } }
 
@@ -881,14 +918,14 @@ function layoutCenterX(el, tl, tr) { return tr.left + el.offsetLeft + el.offsetW
 function inZone(x, y) {
   const f = $('.front');
   if (!f) return false;
-  const r = f.getBoundingClientRect();
+  const r = box(f);
   return y > r.top - 170 && y < r.bottom + 40 && x > r.left - 80 && x < r.right + 80;
 }
 
 function startDrag(src, e) {
   const tl = document.querySelector('.timeline[data-drop]');
   if (!tl) return;
-  const r = src.getBoundingClientRect();
+  const r = box(src);
   const w = src.offsetWidth, h = src.offsetHeight;
   const home = { left: r.left + r.width / 2 - w / 2, top: r.top + r.height / 2 - h / 2, width: w, height: h };
   const ghost = src.cloneNode(true);
@@ -914,7 +951,7 @@ function startDrag(src, e) {
     ph = document.createElement('div');
     ph.className = 'tcard placeholder';
   }
-  U.drag = { ghost, ph, tl, fromTimeline, offX: e.clientX - home.left, offY: e.clientY - home.top, idx, inside: fromTimeline, lastX: e.clientX, tilt: 0, home };
+  U.drag = { ghost, ph, tl, fromTimeline, offX: ptX(e) - home.left, offY: ptY(e) - home.top, idx, inside: fromTimeline, lastX: ptX(e), tilt: 0, home };
   buzz(8);
   requestAnimationFrame(() => ghost.classList.add('lifted'));
   dragMove(e);
@@ -927,7 +964,7 @@ function startDrag(src, e) {
 function dropIndex(x, d) {
   const cards = realCards(d.tl);
   if (!cards.length) return 0;
-  const tr = d.tl.getBoundingClientRect();
+  const tr = box(d.tl);
   let i = 0;
   while (i < cards.length && layoutCenterX(cards[i], d.tl, tr) < x) i++;
   return i;
@@ -962,21 +999,21 @@ function movePlaceholder(idx) {
 function dragMove(e) {
   const d = U.drag;
   if (!d) return;
-  const vx = e.clientX - d.lastX;
-  d.lastX = e.clientX;
+  const vx = ptX(e) - d.lastX;
+  d.lastX = ptX(e);
   d.tilt = Math.max(-12, Math.min(12, d.tilt * 0.7 + vx * 0.8));
-  d.ghost.style.left = (e.clientX - d.offX) + 'px';
-  d.ghost.style.top = (e.clientY - d.offY) + 'px';
+  d.ghost.style.left = (ptX(e) - d.offX) + 'px';
+  d.ghost.style.top = (ptY(e) - d.offY) + 'px';
   d.ghost.style.setProperty('--tilt', d.tilt.toFixed(1) + 'deg');
-  d.inside = inZone(e.clientX, e.clientY);
+  d.inside = inZone(ptX(e), ptY(e));
   // langer Zeitstrahl: am Rand mitscrollen
   const zone = d.tl.closest('.tl-wrap');
   if (zone && d.inside && zone.scrollWidth > zone.clientWidth) {
-    const zr = zone.getBoundingClientRect();
-    if (e.clientX < zr.left + 50) zone.scrollLeft -= 14;
-    else if (e.clientX > zr.right - 50) zone.scrollLeft += 14;
+    const zr = box(zone);
+    if (ptX(e) < zr.left + 50) zone.scrollLeft -= 14;
+    else if (ptX(e) > zr.right - 50) zone.scrollLeft += 14;
   }
-  let idx = d.inside ? dropIndex(e.clientX, d) : null;
+  let idx = d.inside ? dropIndex(ptX(e), d) : null;
   if (idx === null && d.fromTimeline) idx = d.idx; // Platzhalter bleibt liegen, bis man zurückkommt
   if (idx !== d.idx) { d.idx = idx; movePlaceholder(idx); }
   d.ghost.classList.toggle('away', !d.inside);
@@ -1012,7 +1049,7 @@ function dragEnd() {
   if (!d) return;
   const g = S.game;
   if (!d.inside || d.idx === null) { dragCancel(); return; }
-  const target = d.ph.getBoundingClientRect();
+  const target = box(d.ph);
   buzz(14);
   flyGhostTo(target, () => {
     if (S.game === g && (!d.fromTimeline || d.idx !== g.slot)) game('slot', { i: d.idx });
@@ -1029,7 +1066,7 @@ function dragCancel() {
 
 // Token: antippen = auswählen (dann Lücke antippen), ziehen = direkt in eine Lücke legen
 function startTokenDrag(chip, e, p) {
-  U.tdrag = { p, chip, x0: e.clientX, y0: e.clientY, moved: false, ghost: null, gap: null, home: null };
+  U.tdrag = { p, chip, x0: ptX(e), y0: ptY(e), moved: false, ghost: null, gap: null, home: null };
   document.addEventListener('pointermove', tokMove);
   document.addEventListener('pointerup', tokUp);
   document.addEventListener('pointercancel', tokCancel);
@@ -1039,9 +1076,9 @@ function tokMove(e) {
   const d = U.tdrag;
   if (!d) return;
   if (!d.moved) {
-    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    if (Math.hypot(ptX(e) - d.x0, ptY(e) - d.y0) < 5) return;
     d.moved = true;
-    d.home = d.chip.getBoundingClientRect();
+    d.home = box(d.chip);
     const gh = document.createElement('span');
     gh.className = 'chip tok-ghost free';
     gh.textContent = d.chip.textContent;
@@ -1055,18 +1092,18 @@ function tokMove(e) {
     if (tl) tl.classList.add('tok-open');
     buzz(8);
   }
-  d.ghost.style.left = (e.clientX - 27) + 'px';
-  d.ghost.style.top = (e.clientY - 27) + 'px';
+  d.ghost.style.left = (ptX(e) - 27) + 'px';
+  d.ghost.style.top = (ptY(e) - 27) + 'px';
   let hot = null;
   const tl = $('.front .timeline');
   const tray = $('.tok-tray');
-  const overTray = tray && (r => e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6)(tray.getBoundingClientRect());
-  if (tl && !overTray && inZone(e.clientX, e.clientY)) {
+  const overTray = tray && (r => ptX(e) >= r.left - 6 && ptX(e) <= r.right + 6 && ptY(e) >= r.top - 6 && ptY(e) <= r.bottom + 6)(box(tray));
+  if (tl && !overTray && inZone(ptX(e), ptY(e))) {
     // nächste freie Lücke nach Lage ohne Animationen – kein Flackern
-    const tr = tl.getBoundingClientRect();
+    const tr = box(tl);
     let bd = Infinity;
     tl.querySelectorAll('.tgap[data-gap]:not(.has)').forEach(gp => {
-      const dd = Math.abs(e.clientX - layoutCenterX(gp, tl, tr));
+      const dd = Math.abs(ptX(e) - layoutCenterX(gp, tl, tr));
       if (dd < bd) { bd = dd; hot = gp; }
     });
   }
@@ -1095,7 +1132,7 @@ function tokUp() {
     return;
   }
   if (d.gap) {
-    const r = d.gap.getBoundingClientRect();
+    const r = box(d.gap);
     const i = +d.gap.dataset.gap, p = d.p;
     buzz(14);
     tokFly(r.left + r.width / 2, r.top + r.height / 2, () => { tokCleanup(); game('token', { p, i }); render(); });
@@ -1975,9 +2012,10 @@ function playReveal(rk) {
   const g = S.game;
   if (!target || !g || !g.result) { finishReveal(rk); return; }
   stopMusic();
-  const W = Math.round(Math.min(240, innerWidth * 0.52)), H = Math.round(W * 1.58);
-  const X = (innerWidth - W) / 2, Y = Math.max(64, (innerHeight - H) / 2);
-  const at = el => { const t = el.getBoundingClientRect(); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
+  const vw = innerWidth / ZOOM, vh = innerHeight / ZOOM;
+  const W = Math.round(Math.min(240, vw * 0.52)), H = Math.round(W * 1.58);
+  const X = (vw - W) / 2, Y = Math.max(64, (vh - H) / 2);
+  const at = el => { const t = box(el); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
   const dim = document.createElement('div');
   dim.className = 'fx-dim';
   const fx = document.createElement('div');
@@ -2015,7 +2053,7 @@ function finishReveal(rk) {
 
 // Karte wandert zum Dieb hinüber
 function flyClone(el, dest) {
-  const a = el.getBoundingClientRect(), b = dest.getBoundingClientRect();
+  const a = box(el), b = box(dest);
   const w = el.offsetWidth, h = el.offsetHeight;
   const c = el.cloneNode(true);
   c.removeAttribute('data-reveal');
@@ -2077,6 +2115,7 @@ function render() {
   publishIfHost();
   sfxOnPhase();
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
+  fitZoom();
   let view;
   if (NET.role === 'guest' && !U.netReady) view = connectingView();
   else if (NET.role === 'local' && U.joinCode) view = joinView();
@@ -2102,6 +2141,7 @@ function render() {
 
 // ---------- Start ----------
 (function init() {
+  addEventListener('resize', () => { if (!U.drag && !U.tdrag) fitZoom(); });
   const q = new URLSearchParams(location.search);
   const code = q.get('room') || q.get('raum');
   if (code && NET.role === 'local') U.joinCode = code.toUpperCase().slice(0, 5);
