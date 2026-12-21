@@ -550,6 +550,21 @@ code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
 .join-box { margin-top: 18px; max-width: 580px; }
 .join-row { display: flex; gap: 8px; }
 .join-row .code-in { width: 150px; font-size: 18px; padding: 10px 12px; }
+
+/* ===== Song-Suche „Is my song in Beatline?“ (Start und Warteraum) ===== */
+.song-check { margin-top: 18px; max-width: 580px; }
+.song-q { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px 12px; }
+.sc-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.sc-hit { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); }
+.sc-song { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.sc-song b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-song span { font-size: 13px; color: var(--ink-2); }
+.sc-decks { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.sc-none { margin: 10px 0 0; }
+.sc-wish { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sc-wish.sent { color: var(--ok); font-weight: 700; }
+.room-songs { display: flex; justify-content: center; margin-top: 4px; }
+.room-songs .song-check { width: 100%; }
 .home .rules { margin-top: 30px; }
 .pcard { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 26px 26px 28px; border-radius: 22px; }
 .pcard h2 { margin: 0 0 18px; font-size: 26px; }
