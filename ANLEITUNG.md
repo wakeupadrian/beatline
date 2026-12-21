@@ -11,15 +11,14 @@ Keep the Terminal window open while you play.
 
 ## Start screen
 
+- At the top you pick the game: **Timeline** (the classic game, described below) or **Lyrics** (see [Lyrics mode](#lyrics-mode)).
 - **Edit profile** (right): your name and profile picture. Click the picture to open the picker with search.
-- **Local**: opens a room on this device. Everyone plays on one screen.
-- **Online**: opens an online room right away. You are the host.
+- **Create room**: opens an online room right away. You are the host. (There is no separate local mode any more – to play on one screen, the host fills free seats with players on their device.)
 - **Join room**: type a 5-character room code and click **Join**.
 
 ## Waiting room
 
 - The turntable (switched off) is in the middle, with the seats around it. Every player sits there with picture and name.
-- **Local:** tap a free seat (**+**) to add a player: picture + name → **Take a seat**. Tap a player to edit or remove them.
 - **Online:** the room code is at the top left. **Copy invite link** and send it around. Whoever opens the link only sees their profile (picture + name) and **Join room**, then takes a seat at the table. The host can also fill free seats with players who play on the host's device.
 - **Room settings** (host only): Solo or Teams (2–4 teams, “Shuffle teams” spreads everyone evenly), difficulty (Year or Month/Year), deck (Charts – 50 years, German charts, US charts, Adrian's playlist, Hiphop & RnB – each with a short description and the number of songs), cards to win, from/to year.
 - **Start game** (host only) starts the game.
@@ -69,6 +68,20 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - For the title, the beginning (“Atemlos”, “Über sieben Brücken”) or a large part is enough.
 - For the artist, first or last name is enough (“Kylie”, “Bourani”); with features, one of the artists.
 
+## Lyrics mode
+
+A second game, online only – everyone plays on their own phone or laptop.
+
+- **Start:** pick **Lyrics** at the top of the start screen → **Create room** and send the invite link. Guests who open the link land in the Lyrics room automatically.
+- **Room settings:** deck (**US charts** or **Hiphop & RnB**), cards to win (default 10), lives (default 3), from/to year.
+- **Your turn:** the song plays on everyone's device (YouTube) and stops right before a line. Only then do you see the last words that were sung and one gap per missing word (3–6 words, up to the end of the line). You have 20 seconds to type them and may listen once more (that time doesn't count).
+- **Right:** you get the card. **Wrong or too slow:** you lose a life, and everyone else has 5 seconds to **BUZZ** – the buzzer bottom right is grey until you're allowed to press it, then it turns red. The first one gets 15 seconds – right steals the card, wrong costs a life and the rest can buzz again. Each player gets one try per song. Nobody knows it → the card is gone.
+- **Checking:** capitals, punctuation and apostrophes don't matter, small typos in longer words are fine, “gonna” counts as “going to”. Every missing word has to be there.
+- **Out and winning:** at 0 lives you're out and watch the rest. First to 10 cards wins – or the last one with lives left.
+- **Sound:** the song plays on the TV in the middle of the table. If a phone stays silent, tap the TV screen once (the lamp blinks yellow and a hint shows up). YouTube may show a short ad before a song – the game waits for it.
+- **Note:** YouTube blocks music videos when the page runs on `127.0.0.1`. For Lyrics use the live site or `http://localhost:8765/`.
+- The lyrics come from lrclib.net while you play; they are not stored in the game.
+
 ## Profile pictures
 
 The pictures come from `avatars.js`: 31 from the Pinterest board and 115 artist photos (51 artists) from Wikimedia Commons. The artist photos are freely licensed; authors and licenses are listed in `avatars/CREDITS.md` – keep that file. Search finds artists by name (accents don't matter).
@@ -107,7 +120,9 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `playlist.js` | Adrian's playlist (deck “Adrian's playlist”) |
 | `hiphop.js` | Deck “Hiphop & RnB” (own songs plus songs from Adrian's playlist, listed by Apple id) |
 | `german.js` | Deck “German charts”: German-language songs only (own songs plus German-language hits from the other lists, listed by Apple id) |
+| `lyrics.js` | Lyrics mode: rules, YouTube player, answer check, screens |
+| `lyricsync.js` | Lyrics mode: for each song the YouTube video and the 3 stopping points (no lyrics) |
 | `style.css` | Design |
 | `Beatline starten.command` | Starts the local server |
 
-Game state, profile and found previews are saved in the browser (localStorage). Only the searches to Apple, loading the previews and online rooms use the network.
+Game state, profile and found previews are saved in the browser (localStorage). Only the searches to Apple, loading the previews, online rooms and – in Lyrics mode – YouTube and lrclib.net use the network.

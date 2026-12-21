@@ -132,13 +132,13 @@ const U = {
 // (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Zeitstrahl). Zu niedrige Fenster (Laptop, iPad quer)
 // werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
 // aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
-const ZOOM_H = { game: 1090, room: 900, home: 680 }; // room + home inkl. Suchleiste „Is my song in Beatline?“
+const ZOOM_H = { game: 1090, lyrics: 760, room: 900, home: 680 }; // room + home inkl. Suchleiste „Is my song in Beatline?“; lyrics = Lyrics-Spielansicht (füllt das Fenster selbst)
 const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
 let ZOOM = 1, zoomSig = '';
 function zoomHeight() { // gleiche Reihenfolge wie in render()
   if (NET.role === 'guest' && !U.netReady) return ZOOM_H.home;
   if (NET.role === 'local' && U.joinCode) return ZOOM_H.home;
-  if (S.screen === 'game' && S.game) return ZOOM_H.game;
+  if (S.screen === 'game' && S.game) return S.game.mode === 'lyrics' ? ZOOM_H.lyrics : ZOOM_H.game;
   if (S.screen === 'home' && NET.role === 'local') return ZOOM_H.home;
   return ZOOM_H.room;
 }
@@ -213,7 +213,7 @@ function log(msg) {
   g.log = g.log.slice(0, 50);
 }
 
-const phaseKey = g => `${g.round}|${g.turn}|${g.startDone}|${g.phase}`;
+const phaseKey = g => (g.mode === 'lyrics' ? LYR.keyOf(g) : `${g.round}|${g.turn}|${g.startDone}|${g.phase}`);
 const deckCount = g => typeof g.deck === 'number' ? g.deck : g.deck.length;
 const HIDDEN = ['start', 'place', 'tokens'];
 
@@ -232,6 +232,7 @@ function controls(p, from = NET.cid) {
 }
 
 function startGame() {
+  if (LYR.isLyrics()) { LYR.start(); return; }   // zweiter Spielmodus, siehe lyrics.js
   const st = S.settings;
   let units;
   if (st.teams) {
@@ -520,7 +521,7 @@ async function playCurrent(fromStart, quiet) {
 const VOL_KEY = 'jg.volume';
 let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
 MUSIC.setVolume(volume);
-SFX.onDuck((f, ms) => MUSIC.duck(f, ms));
+SFX.onDuck((f, ms) => { MUSIC.duck(f, ms); LYR.duck(f, ms); });
 
 const volIcon = pct => pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
 
@@ -538,6 +539,7 @@ function setVolume(v, live) {
   volume = Math.max(0, Math.min(1, v));
   if (volume > 0) U.lastVolume = volume;
   MUSIC.setVolume(volume);
+  LYR.setVolume(volume);
   localStorage.setItem(VOL_KEY, String(volume));
   if (live) {
     // ohne kompletten Neuaufbau, damit der Regler beim Ziehen nicht springt
@@ -553,6 +555,7 @@ function setVolume(v, live) {
 
 function stopMusic() {
   MUSIC.stop();
+  LYR.stopClip();
 }
 
 MUSIC.onChange(() => {
@@ -579,6 +582,7 @@ MUSIC.onChange(() => {
 const ACTIONS = {
   // Startbildschirm & Warteraum
   'go-local'() {
+    if (LYR.isLyrics()) return;   // Lyrics gibt es nur online
     U.seatN = 0;
     S.game = null;
     S.settings.players = [{ name: PROFILE.name.trim() || 'Player 1', avatar: PROFILE.avatar }];
@@ -612,7 +616,7 @@ const ACTIONS = {
   'seat'(el) {
     const st = S.settings, raw = el.dataset.i;
     if (raw === 'new') {
-      if (NET.role === 'guest' || st.players.length >= ROOM_SEATS) return;
+      if (NET.role === 'guest' || st.players.length >= ROOM_SEATS || LYR.isLyrics()) return;
       U.draft = { name: '', avatar: null, team: st.teams ? smallestTeam(st) : null };
       U.modal = { kind: 'seat', i: 'new' }; opened();
       return;
@@ -754,7 +758,8 @@ const ACTIONS = {
   },
 };
 
-const HOST_ONLY = new Set(['start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
+Object.assign(ACTIONS, LYR.actions);
+const HOST_ONLY = new Set(['ly-market', 'start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
 
 function joinRoom(raw) {
   const name = PROFILE.name.trim();
@@ -805,6 +810,7 @@ function game(act, data = {}) {
 function runGame(act, d, from) {
   const g = S.game;
   if (!g || S.screen !== 'game' || d.key !== phaseKey(g)) return null; // veraltet: jemand war schneller
+  if (g.mode === 'lyrics') return LYR.run(act, d, from);
   const turnOk = controls(g.turn, from);
   switch (act) {
     case 'login-start': if (g.phase === 'start' && turnOk) loginStart(d); return null;
@@ -879,6 +885,7 @@ document.addEventListener('input', e => {
   else if (b === 'av-search') { U.avQuery = el.value; render(); }
   else if (b === 'songq') { U.songQ = el.value; render(); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
+  else if (b) LYR.input(b, el);
 });
 document.addEventListener('change', e => {
   const el = e.target, b = el.dataset.bind;
@@ -886,7 +893,7 @@ document.addEventListener('change', e => {
   else if (b === 'from') S.settings.from = Math.min(+el.value, S.settings.to);
   else if (b === 'to') S.settings.to = Math.max(+el.value, S.settings.from);
   else if (b === 'sfxvol') { if (el.dataset.k === 'login') SFX.login(); else SFX.tick(false); return; }
-  else return;
+  else if (!LYR.change(b, el)) return;
   render();
 });
 document.addEventListener('keydown', e => {
@@ -897,6 +904,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'draft-name') { ACTIONS['draft-save'](); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'me-name' && U.joinCode) { joinRoom(U.joinCode); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { joinRoom(U.netCode); render(); return; }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'ly-answer') {
+    const btn = document.querySelector('[data-act="ly-submit"]');
+    if (btn && !btn.disabled) btn.click();
+    return;
+  }
   if (e.key === 'Enter' && e.target.dataset && /^guess-/.test(e.target.dataset.bind || '')) {
     const btn = document.querySelector('[data-act="login"], [data-act="login-start"]');
     if (btn && !btn.disabled) btn.click();
@@ -1181,6 +1193,7 @@ function publicState() {
   const g = S.game;
   const out = { screen: S.screen, settings: S.settings, game: null };
   if (!g) return out;
+  if (g.mode === 'lyrics') { out.game = LYR.publicGame(g); return out; }
   const hidden = HIDDEN.includes(g.phase);
   const t = U.track[g.current];
   out.game = {
@@ -1415,7 +1428,7 @@ function header() {
   else if (S.screen === 'room' || U.joinCode) btn = `<button class="ghost small" data-act="back-home">Back</button>`;
   const dark = theme === 'dark';
   return `<header class="top">
-    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Beatline</span><span class="brand-sub">the music timeline game</span></div>
+    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Beatline</span><span class="brand-sub">${LYR.isLyrics() ? 'finish the line' : 'the music timeline game'}</span></div>
     <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? '☀' : '☾'}</button></div>
   </header>${settingsPop()}`;
 }
@@ -1484,14 +1497,20 @@ function avatarPicker() {
 
 // ---------- Startbildschirm ----------
 function homeView() {
-  return `<main class="home">
-    <section class="home-main">
-      <h1>Listen. Guess the year.<br>Build your timeline.</h1>
+  const ly = LYR.isLyrics();
+  const tabs = `<div class="game-tabs" role="tablist" aria-label="Game mode">
+      <button role="tab" class="${ly ? '' : 'sel'}" data-act="set-mode" data-v="timeline" aria-selected="${!ly}">Timeline</button>
+      <button role="tab" class="${ly ? 'sel' : ''}" data-act="set-mode" data-v="lyrics" aria-selected="${ly}">Lyrics<span class="new-tag">new</span></button>
+    </div>`;
+  const main = ly ? LYR.homeMain() : `<h1>Listen. Guess the year.<br>Build your timeline.</h1>
       <p class="home-lead">A song plays – drag the card to where you think it belongs on your timeline and type title and artist. First to ${S.settings.target} cards in the right order wins.</p>
-      <div class="home-modes">
-        <button class="mode-btn primary" data-act="go-online"><b>Online</b><span>Everyone on their own device</span></button>
-        <button class="mode-btn" data-act="go-local"><b>Local</b><span>Everyone plays on this device</span></button>
-      </div>
+      <div class="home-modes one">
+        <button class="mode-btn primary" data-act="go-online"><b>Create room</b><span>Online · everyone on their own device</span></button>
+      </div>`;
+  return `<main class="home ${ly ? 'home-ly' : ''}">
+    <section class="home-main">
+      ${tabs}
+      ${main}
       <div class="join-box">
         <span class="lbl">Join room</span>
         <div class="join-row">
@@ -1502,7 +1521,7 @@ function homeView() {
       ${songCheck()}
       <section class="rules">
         <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} How to play</button>
-        ${U.rulesOpen ? rulesHtml() : ''}
+        ${U.rulesOpen ? (ly ? LYR.rulesHtml() : rulesHtml()) : ''}
       </section>
     </section>
     <section class="panel pcard">
@@ -1623,13 +1642,15 @@ const MARKET_INFO = {
   HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
 };
 function settingsSummary(st) {
+  if (LYR.isLyrics()) return LYR.summary();
   const m = MARKETS[st.market] || MARKETS.ALL;
   return `${st.target} cards to win · ${st.from}–${st.to} · ${m}${st.difficulty === 'month' ? ' · Month/Year' : ''}${st.teams ? ' · Teams' : ''}`;
 }
 
 function roomView() {
   const st = S.settings, guest = NET.role === 'guest', online = NET.role !== 'local';
-  const canAdd = !guest && st.players.length < ROOM_SEATS;
+  const ly = LYR.isLyrics();
+  const canAdd = !guest && st.players.length < ROOM_SEATS && !ly;   // Lyrics: jeder spielt am eigenen Gerät
   const prevN = U.seatN || 0;
   U.seatN = st.players.length;
   let seats = '';
@@ -1663,8 +1684,8 @@ function roomView() {
   return `<main class="room">
     <div class="room-top">
       ${codeBox}
-      <div class="room-title"><h1>Beatline</h1><p>${online ? (guest ? 'Online room' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
-      <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${st.teams ? teamCount(st) + ' teams' : 'Solo'}</em></div>
+      <div class="room-title"><h1>${ly ? 'Beatline <span class="ly-word">Lyrics</span>' : 'Beatline'}</h1><p>${online ? (guest ? 'Online room' : ly ? 'Share the code – everyone joins on their own device' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
+      <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${ly ? LYR.settings().lives + ' lives' : st.teams ? teamCount(st) + ' teams' : 'Solo'}</em></div>
     </div>
     <section class="room-table">
       <div class="felt"></div>
@@ -1673,6 +1694,7 @@ function roomView() {
     </section>
     ${actions}
     <p class="muted small room-sum">${settingsSummary(st)}</p>
+    ${ly && !guest && location.hostname === '127.0.0.1' ? '<p class="ly-host-hint">YouTube blocks music videos on 127.0.0.1 – open this page on localhost or the live site.</p>' : ''}
     <div class="room-songs">${songCheck()}</div>
   </main>`;
 }
@@ -1712,6 +1734,7 @@ function teamPicker(st, cur, act) {
 
 function roomSettingsModal() {
   if (!U.modal || U.modal.kind !== 'room') return '';
+  if (LYR.isLyrics()) return LYR.settingsModal();
   const st = S.settings;
   const years = [];
   for (let y = MIN_YEAR; y <= MAX_YEAR; y++) years.push(y);
@@ -1800,17 +1823,17 @@ function guessReview(g) {
 // Waagerecht in % der Tischbreite, senkrecht mit festem Abstand zur Mitte.
 // Plätze oben hängen nach oben weg, Plätze unten nach unten – so ragt keiner in den Plattenspieler.
 const SEAT_DY = 124;
-function seatPos(k, n) {
-  return seatAt(90 + k * 360 / n);
+function seatPos(k, n, dy = SEAT_DY) {
+  return seatAt(90 + k * 360 / n, dy);
 }
-function seatAt(deg) {
+function seatAt(deg, dy = SEAT_DY) {
   const a = deg * Math.PI / 180;
   // schräg oben/unten sitzende Plätze ganz nach außen schieben, damit sie nicht an den Kartenstapel stoßen
   const s = Math.max(-1, Math.min(1, Math.sin(a) * 1.5));
   return {
     x: 50 + 41 * Math.cos(a), s,
     left: (50 + 41 * Math.cos(a)).toFixed(2) + '%',
-    top: `calc(50% + ${(s * SEAT_DY).toFixed(1)}px)`,
+    top: `calc(50% + ${(s * dy).toFixed(1)}px)`,
     translate: `-50% ${(-50 + 50 * s).toFixed(1)}%`,
   };
 }
@@ -2035,10 +2058,9 @@ function frontHtml(g) {
   </section>`;
 }
 
-function gameView() {
-  const g = S.game;
+// Tisch dreht sich, bis die nächste Person unten vorne sitzt (auch für den Lyrics-Modus)
+function turnSpin(g, sig) {
   const n = g.players.length;
-  const sig = `${g.turn}|${g.startDone}|${g.round}`;
   if (U.turnSig !== sig) {
     if (U.turnSig !== null && U.booted && U.lastN === n) {
       // Tisch dreht sich, bis die nächste Person unten vorne sitzt
@@ -2050,6 +2072,12 @@ function gameView() {
     }
     U.turnSig = sig; U.lastTurn = g.turn; U.lastN = n;
   }
+}
+
+function gameView() {
+  const g = S.game;
+  if (g.mode === 'lyrics') return LYR.view(g);
+  turnSpin(g, `${g.turn}|${g.startDone}|${g.round}`);
   return `<main class="game">
     ${tableHtml(g)}
     ${frontHtml(g)}
@@ -2156,6 +2184,7 @@ function flyClone(el, dest) {
 function overView() {
   const g = S.game;
   if (!g) { S.screen = 'home'; return homeView(); }
+  if (g.mode === 'lyrics') return LYR.overView(g);
   const has = g.winner !== null && g.winner !== undefined;
   const title = has ? `${g.players[g.winner].name} wins!` : 'Game over';
   const sub = has ? `${g.target} cards in the right order – respect.` : 'The deck is empty.';
@@ -2218,6 +2247,7 @@ function render() {
   if (scroll && $('.tl-wrap')) $('.tl-wrap').scrollLeft = scroll;
   U.settle = false;
   afterRender();
+  LYR.after();
   U.booted = true;
 }
 
@@ -2232,7 +2262,9 @@ function render() {
     try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
   }
   render();
-  if (NET.role !== 'guest' && S.game && S.screen === 'game') prepareTrack(S.game.current);
+  if (NET.role !== 'guest' && S.game && S.screen === 'game') {
+    if (S.game.mode === 'lyrics') LYR.resume(); else prepareTrack(S.game.current);
+  }
   if (U.joinCode && !PROFILE.name.trim()) { const el = $('#me-name'); if (el) el.focus(); }
 
 })();
