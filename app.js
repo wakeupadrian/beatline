@@ -1099,9 +1099,22 @@ function startTokenDrag(chip, e, p) {
   document.addEventListener('pointercancel', tokCancel);
 }
 
+// Langer Zeitstrahl: Solange der Token am Rand gehalten wird, läuft der Zeitstrahl weiter (auch ohne Bewegung)
+function tokScroll() {
+  const d = U.tdrag, zone = $('.front .tl-wrap');
+  if (!d || !d.moved || !zone || zone.scrollWidth <= zone.clientWidth) return;
+  const zr = box(zone);
+  if (d.x > zr.right + 6 || !inZone(d.x, d.y)) return;   // rechts daneben liegt die Token-Ablage
+  const was = zone.scrollLeft;
+  if (d.x < zr.left + 50) zone.scrollLeft -= 7;
+  else if (d.x > zr.right - 50) zone.scrollLeft += 7;
+  if (zone.scrollLeft !== was) tokAim();
+}
+
 function tokMove(e) {
   const d = U.tdrag;
   if (!d) return;
+  d.x = ptX(e); d.y = ptY(e);
   if (!d.moved) {
     if (Math.hypot(ptX(e) - d.x0, ptY(e) - d.y0) < 5) return;
     d.moved = true;
@@ -1115,22 +1128,31 @@ function tokMove(e) {
     d.chip.style.visibility = 'hidden';
     document.body.classList.add('is-dragging');
     U.pending = null;
+    // Es öffnet sich immer nur die Lücke unter dem Token (wie beim Kartenlegen). Alle auf einmal machten den
+    // Zeitstrahl ab etwa 7 Karten so breit, dass er verrutschte und Lücken außer Reichweite lagen.
     const tl = $('.front .timeline');
-    if (tl) tl.classList.add('tok-open');
+    if (tl) tl.classList.remove('tok-open');
+    d.scrollT = setInterval(tokScroll, 16);
     buzz(8);
   }
   d.ghost.style.left = (ptX(e) - 27) + 'px';
   d.ghost.style.top = (ptY(e) - 27) + 'px';
+  tokAim();
+}
+
+// Welche freie Lücke liegt unter dem Token?
+function tokAim() {
+  const d = U.tdrag;
   let hot = null;
   const tl = $('.front .timeline');
   const tray = $('.tok-tray');
-  const overTray = tray && (r => ptX(e) >= r.left - 6 && ptX(e) <= r.right + 6 && ptY(e) >= r.top - 6 && ptY(e) <= r.bottom + 6)(box(tray));
-  if (tl && !overTray && inZone(ptX(e), ptY(e))) {
+  const overTray = tray && (r => d.x >= r.left - 6 && d.x <= r.right + 6 && d.y >= r.top - 6 && d.y <= r.bottom + 6)(box(tray));
+  if (tl && !overTray && inZone(d.x, d.y)) {
     // nächste freie Lücke nach Lage ohne Animationen – kein Flackern
     const tr = box(tl);
     let bd = Infinity;
     tl.querySelectorAll('.tgap[data-gap]:not(.has)').forEach(gp => {
-      const dd = Math.abs(ptX(e) - layoutCenterX(gp, tl, tr));
+      const dd = Math.abs(d.x - layoutCenterX(gp, tl, tr));
       if (dd < bd) { bd = dd; hot = gp; }
     });
   }
@@ -1182,6 +1204,7 @@ function tokCleanup() {
   U.renderPending = false;
   document.body.classList.remove('is-dragging');
   if (d) {
+    clearInterval(d.scrollT);
     if (d.ghost) d.ghost.remove();
     d.chip.style.visibility = '';
     if (d.gap) d.gap.classList.remove('hot');

@@ -376,15 +376,19 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .tcard.settle { animation: settle .45s cubic-bezier(.2,.9,.3,1.4); }
 @keyframes settle { 0% { transform: translateY(-16px) scale(1.06); } 60% { transform: translateY(3px) scale(.98); } 100% { transform: none; } }
 
-/* Lücken für Token */
-.tgap { width: 0; margin: 0 -5px; flex: none; align-self: center; display: grid; place-items: center; transition: width .25s cubic-bezier(.2,.9,.3,1.2), margin .25s; }
+/* Lücken für Token: ohne Token 0 px breit, damit der Zeitstrahl nicht verrutscht. Beim Ziehen geht nur die Lücke
+   unter dem Token auf (.hot). Nach dem Antippen eines Tokens (.tok-open) liegen die Ziele über den Karten. */
+.tgap { width: 0; margin: 0 -5px; flex: none; align-self: center; display: grid; place-items: center; justify-content: center; transition: width .25s cubic-bezier(.2,.9,.3,1.2), margin .25s; }
 .tgap .drop { width: 46px; height: 46px; border-radius: 50%; border: 2.5px dashed var(--accent); opacity: 0; scale: .4; transition: opacity .2s, scale .2s, background .15s; }
-.timeline.tok-open .tgap, .tgap.has, .tgap.hint { width: 54px; margin: 0; }
-.timeline.tok-open .tgap .drop { opacity: 1; scale: 1; }
+.tgap.hot, .tgap.has, .tgap.hint { width: 54px; margin: 0; }
+.timeline.tok-open { padding: 0 24px; }
+.timeline.tok-open .tgap { position: relative; z-index: 5; }
+.timeline.tok-open .tgap .drop { opacity: 1; scale: 1; background: var(--card); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.tgap.hot .drop { opacity: 1; }
 .tgap.hot .drop { background: var(--accent-soft); scale: 1.3 !important; border-style: solid; }
 button.tgap { padding: 0; border: 0; background: none; border-radius: 50%; height: 80px; }
 button.tgap:hover:not(:disabled) { box-shadow: none; transform: none; }
-button.tgap:hover .drop { background: var(--accent-soft); }
+.timeline.tok-open button.tgap:hover .drop { background: var(--accent-soft); }
 .tgap.has { flex-direction: column; gap: 4px; }
 .tgap .chip { width: 46px; height: 46px; font-size: 15px; border-width: 3px; animation: drop-in .4s cubic-bezier(.2,.9,.3,1.5); }
 @keyframes drop-in { from { transform: translateY(-34px) scale(1.5); opacity: 0; } }
