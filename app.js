@@ -261,7 +261,7 @@ function startGame() {
     teams: st.teams, target: st.target, months: st.difficulty === 'month', deck: pool, discard: [],
     players: [], turn: 0, startPlayer: 0, startDone: 0, round: 1,
     phase: 'start', current: null, slot: null, guess: null, check: null,
-    challenges: [], timerEnd: 0, result: null, log: [], winner: null,
+    challenges: [], passed: [], timerEnd: 0, result: null, log: [], winner: null,
   };
   units.forEach(u => g.players.push({ ...u, tokens: 1, timeline: [], start: null }));
   g.players.forEach(P => { P.start = draw(g); });
@@ -333,7 +333,7 @@ function loginPlace(guess) {
   const c = card(g.current);
   g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
-  g.challenges = [];
+  g.challenges = []; g.passed = [];
   const anyone = g.players.some((P, i) => i !== g.turn && P.tokens > 0);
   if (anyone) {
     g.phase = 'tokens';
@@ -394,7 +394,7 @@ function nextTurn() {
   g.turn = (g.turn + 1) % g.players.length;
   if (g.turn === g.startPlayer) g.round++;
   g.current = draw(g);
-  g.phase = 'place'; g.slot = null; g.challenges = []; g.guess = null; g.check = null; g.result = null;
+  g.phase = 'place'; g.slot = null; g.challenges = []; g.passed = []; g.guess = null; g.check = null; g.result = null;
   resetTurnUi();
   if (g.current === null) { toast('The deck is empty – game over.', 'error'); S.screen = 'over'; return; }
   prepareTrack(g.current);
@@ -571,6 +571,8 @@ MUSIC.onChange(() => {
       tt.querySelector('.tt-btn').textContent = U.playing ? '♪' : '▶';
       if (U.playing) tt.disabled = false;
       else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
+      const pb = $('#tt-pause');
+      if (pb) pb.outerHTML = pauseBtn(U.playing || HIDDEN.includes(S.game.phase));
     } else render();
   }
   const bar = $('#play-bar'), tm = $('#play-time');
@@ -653,6 +655,19 @@ const ACTIONS = {
     if (P && P.cid !== NET.cid && !(NET.role === 'local' && m.i === 0)) st.players.splice(m.i, 1);
     U.modal = null; U.draft = null;
   },
+  // Aufgedeckte Karte groß zeigen und anspielen
+  'song'(el) {
+    const id = +el.dataset.id;
+    if (!songOf(id)) return;
+    const g = S.game;
+    U.modal = { kind: 'song', id, hidden: !!g && S.screen === 'game' && HIDDEN.includes(g.phase), info: undefined };
+    opened();
+    loadSongInfo(U.modal);
+    render();   // sofort zeigen, nicht erst wenn Apple geantwortet hat
+    return peekSong(id);
+  },
+  'song-play'() { if (U.modal && U.modal.kind === 'song') return peekSong(U.modal.id); },
+  'song-pause'() { MUSIC.peekStop(); },
   'modal-close'() { U.modal = null; U.draft = null; },
   'room-settings'() { if (NET.role !== 'guest') { U.modal = { kind: 'room' }; opened(); } },
   'set-teams'(el) {
@@ -736,7 +751,12 @@ const ACTIONS = {
     }
     if (controls(p)) game('withdraw', { p });
   },
-  'reveal-now'() { game('reveal'); },
+  'token-pass'(el) {
+    const g = S.game, p = +el.dataset.p;
+    if (g.phase !== 'tokens' || !controls(p)) return;
+    if (U.pending === p) U.pending = null;
+    game('pass', { p, on: el.dataset.on === '1' });
+  },
   'next'() { game('next'); },
 
   'quit'() {
@@ -828,7 +848,9 @@ function runGame(act, d, from) {
       if (idx >= 0) { g.challenges.splice(idx, 1); g.players[d.p].tokens++; }
       return null;
     }
-    case 'reveal': if (g.phase === 'tokens') reveal(); return null;
+    case 'pass':
+      if (g.phase === 'tokens' && Number.isInteger(d.p) && d.p !== g.turn && controls(d.p, from)) passToken(d.p, !!d.on);
+      return null;
     case 'next':
       if (g.phase !== 'result') return null;
       if (g.winner !== null && g.winner !== undefined) S.screen = 'over';
@@ -836,6 +858,19 @@ function runGame(act, d, from) {
       return null;
   }
   return null;
+}
+
+// „No token“: Wer passt, will diese Runde keinen Token legen (kann es sich aber noch anders überlegen).
+// Haben alle gepasst, die noch einen Token legen könnten, und liegt keiner, wird sofort aufgedeckt.
+// Liegt schon ein Token, läuft die Zeit normal ab.
+const passed = (g, p) => (g.passed || []).includes(p);
+const mustDecide = g => g.players.map((_, i) => i).filter(i => i !== g.turn && (g.players[i].tokens > 0 || g.challenges.some(c => c.p === i)));
+function passToken(p, on) {
+  const g = S.game;
+  if (g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
+  g.passed = (g.passed || []).filter(x => x !== p);
+  if (on) g.passed.push(p);
+  if (mustDecide(g).every(i => passed(g, i))) reveal();
 }
 
 function placeToken(p, slot) {
@@ -850,6 +885,7 @@ function placeToken(p, slot) {
   if (P.tokens < 1) return null;
   P.tokens--;
   g.challenges.push({ p, slot });
+  g.passed = (g.passed || []).filter(x => x !== p);
   return null;
 }
 
@@ -897,6 +933,7 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.tcard[data-act="song"]')) { e.preventDefault(); e.target.click(); return; }
   if (e.key === 'Escape' && (U.settingsOpen || U.modal || U.picker)) {
     if (U.picker) U.picker = null; else if (U.modal) { U.modal = null; U.draft = null; } else U.settingsOpen = false;
     render(); return;
@@ -1099,9 +1136,22 @@ function startTokenDrag(chip, e, p) {
   document.addEventListener('pointercancel', tokCancel);
 }
 
+// Langer Zeitstrahl: Solange der Token am Rand gehalten wird, läuft der Zeitstrahl weiter (auch ohne Bewegung)
+function tokScroll() {
+  const d = U.tdrag, zone = $('.front .tl-wrap');
+  if (!d || !d.moved || !zone || zone.scrollWidth <= zone.clientWidth) return;
+  const zr = box(zone);
+  if (d.x > zr.right + 6 || !inZone(d.x, d.y)) return;   // rechts daneben liegt die Token-Ablage
+  const was = zone.scrollLeft;
+  if (d.x < zr.left + 50) zone.scrollLeft -= 7;
+  else if (d.x > zr.right - 50) zone.scrollLeft += 7;
+  if (zone.scrollLeft !== was) tokAim();
+}
+
 function tokMove(e) {
   const d = U.tdrag;
   if (!d) return;
+  d.x = ptX(e); d.y = ptY(e);
   if (!d.moved) {
     if (Math.hypot(ptX(e) - d.x0, ptY(e) - d.y0) < 5) return;
     d.moved = true;
@@ -1115,22 +1165,31 @@ function tokMove(e) {
     d.chip.style.visibility = 'hidden';
     document.body.classList.add('is-dragging');
     U.pending = null;
+    // Es öffnet sich immer nur die Lücke unter dem Token (wie beim Kartenlegen). Alle auf einmal machten den
+    // Zeitstrahl ab etwa 7 Karten so breit, dass er verrutschte und Lücken außer Reichweite lagen.
     const tl = $('.front .timeline');
-    if (tl) tl.classList.add('tok-open');
+    if (tl) tl.classList.remove('tok-open');
+    d.scrollT = setInterval(tokScroll, 16);
     buzz(8);
   }
   d.ghost.style.left = (ptX(e) - 27) + 'px';
   d.ghost.style.top = (ptY(e) - 27) + 'px';
+  tokAim();
+}
+
+// Welche freie Lücke liegt unter dem Token?
+function tokAim() {
+  const d = U.tdrag;
   let hot = null;
   const tl = $('.front .timeline');
   const tray = $('.tok-tray');
-  const overTray = tray && (r => ptX(e) >= r.left - 6 && ptX(e) <= r.right + 6 && ptY(e) >= r.top - 6 && ptY(e) <= r.bottom + 6)(box(tray));
-  if (tl && !overTray && inZone(ptX(e), ptY(e))) {
+  const overTray = tray && (r => d.x >= r.left - 6 && d.x <= r.right + 6 && d.y >= r.top - 6 && d.y <= r.bottom + 6)(box(tray));
+  if (tl && !overTray && inZone(d.x, d.y)) {
     // nächste freie Lücke nach Lage ohne Animationen – kein Flackern
     const tr = box(tl);
     let bd = Infinity;
     tl.querySelectorAll('.tgap[data-gap]:not(.has)').forEach(gp => {
-      const dd = Math.abs(ptX(e) - layoutCenterX(gp, tl, tr));
+      const dd = Math.abs(d.x - layoutCenterX(gp, tl, tr));
       if (dd < bd) { bd = dd; hot = gp; }
     });
   }
@@ -1182,6 +1241,7 @@ function tokCleanup() {
   U.renderPending = false;
   document.body.classList.remove('is-dragging');
   if (d) {
+    clearInterval(d.scrollT);
     if (d.ghost) d.ghost.remove();
     d.chip.style.visibility = '';
     if (d.gap) d.gap.classList.remove('hot');
@@ -1387,7 +1447,9 @@ function backCard(cls = '', attrs = '') {
 // Vorderseite: Cover, Jahr, Titel, Interpret
 function faceCard(id, cls = '', attrs = '', extra = '') {
   const c = card(id), u = coverOf(id);
-  return `<div class="tcard face ${cls}" ${attrs}>
+  // Antippen zeigt die Karte groß. Im laufenden Lyrics-Spiel nicht: über dem YouTube-Player darf kein Fenster liegen.
+  const open = S.screen === 'game' && S.game && S.game.mode === 'lyrics' ? '' : `data-act="song" data-id="${id}" role="button" tabindex="0"`;
+  return `<div class="tcard face ${cls}" ${attrs} ${open}>
     <div class="cover">${u ? `<img src="${esc(u)}" alt="" draggable="false">` : vinylSvg(60)}</div>
     <span class="cy ${byMonth() ? 'mo' : ''}">${dateLabel(id)}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
   </div>`;
@@ -1689,7 +1751,7 @@ function roomView() {
     </div>
     <section class="room-table">
       <div class="felt"></div>
-      <div class="room-center">${idleTurntable()}</div>
+      <div class="room-center">${ly ? LYR.idleTv() : idleTurntable()}</div>
       ${seats}
     </section>
     ${actions}
@@ -1697,6 +1759,77 @@ function roomView() {
     ${ly && !guest && location.hostname === '127.0.0.1' ? '<p class="ly-host-hint">YouTube blocks music videos on 127.0.0.1 – open this page on localhost or the live site.</p>' : ''}
     <div class="room-songs">${songCheck()}</div>
   </main>`;
+}
+
+// ---------- Große Karte: aufgedeckten Song ansehen und anhören ----------
+// Spielt nur auf diesem Gerät. Der Song der laufenden Runde pausiert so lange und läuft danach weiter.
+async function peekSong(id) {
+  const m = U.modal;
+  try {
+    const t = await resolveSong(id);
+    if (U.modal !== m) return;   // inzwischen wieder geschlossen
+    if (!t) { toast('No preview for this song.', 'error'); return; }
+    const st = MUSIC.state();
+    if (st.playing) U.peekHeld = st.src;
+    await MUSIC.peekPlay(t.url);
+  } catch { /* Apple antwortet nicht oder der Browser blockt: dann den Play-Knopf im Fenster drücken */ }
+}
+MUSIC.onPeek(on => { if (U.peeking !== on) { U.peeking = on; softRender(); } });
+
+async function loadSongInfo(m) {
+  const appleId = songOf(m.id)[5];
+  try { m.info = appleId ? await MUSIC.details(appleId) : null; } catch { m.info = null; }
+  if (U.modal === m) render();
+}
+
+// Vor jedem Zeichnen: Fenster zu, sobald aufgedeckt wird; Fenster zu heißt auch Song aus und Rundensong weiter
+function syncPeek() {
+  const g = S.game, m = U.modal, inGame = g && S.screen === 'game';
+  if (m && m.kind === 'song') {
+    if (!(m.hidden && !(inGame && HIDDEN.includes(g.phase)))) return;
+    U.modal = null;
+  }
+  if (U.peeking) MUSIC.peekStop();
+  if (!U.peekHeld) return;
+  const held = U.peekHeld;
+  U.peekHeld = null;
+  const t = inGame && g.mode !== 'lyrics' && HIDDEN.includes(g.phase) ? curTrack(g) : null;
+  if (t && t.url === held) MUSIC.play(held, false).catch(() => {});
+}
+
+// Genaues Datum nur, wenn Apples Angabe zum Jahr und Monat im Spiel passt. Sonst wäre es oft das Datum einer
+// Neuauflage, und der 1. Januar ist bei Apple meist nur ein Platzhalter.
+function releaseLabel(id, info) {
+  const y = year(id), mo = monthOf(id);
+  const [ay, am, ad] = ((info && info.date) || '').split('-').map(Number);
+  if (ay === y && (mo ? am === mo : true) && !(am === 1 && ad === 1)) return `${ad} ${MONTHS[am - 1]} ${y}`;
+  return mo ? `${MONTHS[mo - 1]} ${y}` : String(y);
+}
+
+function songModal() {
+  const m = U.modal;
+  if (!m || m.kind !== 'song') return '';
+  const c = card(m.id), u = coverOf(m.id), i = m.info;
+  const len = i && i.ms ? `${Math.floor(i.ms / 60000)}:${String(Math.floor(i.ms / 1000) % 60).padStart(2, '0')}` : '';
+  // Gastkünstler stehen bei Apple oft nur im Titel: „… (feat. X)“
+  const ft = i && /[([](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[)\]]/i.exec(i.name);
+  const row = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
+  return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
+  <div class="modal smodal ${anim()}" role="dialog" aria-label="${esc(c.t)}">
+    <button class="icon ghost sm-close" data-act="modal-close" aria-label="Close">✕</button>
+    <div class="sm-cover">${u ? `<img src="${esc(u)}" alt="">` : vinylSvg(140)}</div>
+    <div class="sm-txt">
+      <span class="sm-year">${c.y}</span>
+      <h3>${esc(c.t)}</h3>
+      <p class="sm-artist">${esc(c.a)}</p>
+      <dl>
+        ${row('Released', m.info === undefined ? '…' : releaseLabel(m.id, i))}
+        ${ft && !c.a.toLowerCase().includes(ft[1].toLowerCase()) ? row('Featuring', ft[1]) : ''}
+        ${row('Album', i && i.album)}${row('Genre', i && i.genre)}${row('Length', len)}
+      </dl>
+      <button class="primary" data-act="${U.peeking ? 'song-pause' : 'song-play'}">${U.peeking ? '❚❚ Pause' : '▶ Play'}</button>
+    </div>
+  </div>`;
 }
 
 // ---------- Fenster: Platz bearbeiten, Raumeinstellungen ----------
@@ -1785,7 +1918,7 @@ function rulesHtml() {
     <p><b>Goal:</b> Be the first to get the set number of cards (default 10) into your timeline – your start card counts. You don't need the exact year, only whether a song is older or newer than the others.</p>
     <p><b>Start:</b> The order is drawn at random, then it goes clockwise. Everyone starts with 1 token and a face-down start card. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed and starts your timeline.</p>
     <p><b>Your turn:</b> Listen, drag the card into your timeline, type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
-    <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back.</p>
+    <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back. Don't want to place one? Tap <b>No token</b> – once everyone with a token has done that, the card is revealed right away.</p>
     <p><b>Reveal:</b> If you're right, you keep the card. If you're wrong and a token is right, its owner gets the card. Otherwise it's discarded. Placed tokens are always gone afterwards – right or wrong. Tokens can only be used for this.</p>
     <p><b>Same year</b> as a card in the timeline? Then it may go right before or after it.</p>
     <p><b>Month/Year</b> (room settings): cards show month and year, and the order has to be right down to the month. Only the same month and year may go either side. Great for rounds within one decade.</p>
@@ -1855,6 +1988,12 @@ function seatHtml(g, i, k) {
   </div>`;
 }
 
+// Pause/Weiter – nur auf diesem Gerät, bei den Mitspielern läuft der Song weiter
+function pauseBtn(enabled) {
+  const on = U.playing, label = on ? 'Pause (only on this device)' : 'Play';
+  return `<button id="tt-pause" class="icon" data-act="${on ? 'pause' : 'play'}" ${enabled ? '' : 'disabled'} title="${label}" aria-label="${label}">${on ? '❚❚' : '▶'}</button>`;
+}
+
 function turntable(g) {
   const A = g.players[g.turn];
   const hidden = HIDDEN.includes(g.phase);
@@ -1874,6 +2013,7 @@ function turntable(g) {
     </button>
     <div class="tt-ctrl">
       <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="From the start" aria-label="Play from the start">↺</button>
+      ${pauseBtn(ready || on)}
       <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
       <span id="play-time" class="tt-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration || 30) + ' s' : '0 / 30 s'}</span>
     </div>
@@ -1994,14 +2134,21 @@ function frontControls(g) {
     }
     case 'tokens': {
       const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
-      const canAny = others.some(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
+      const free = others.filter(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
+      const canAny = free.some(i => !passed(g, i));
       const lying = others.some(i => controls(i) && g.challenges.some(c => c.p === i));
       let txt;
       if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: tap a free gap.</p>`;
       else if (canAny) txt = `<p><b>Place a token!</b> Is ${esc(A.name)} wrong? Drag your token into the right gap.</p>`;
       else if (lying) txt = `<p><b>Your token is down.</b> Tap it to pull it back.</p>`;
+      else if (free.length) txt = `<p><b>No token this time.</b> Changed your mind? You can still place one.</p>`;
       else txt = `<p>${mine ? '<b>Logged in!</b> ' : ''}Waiting for tokens …</p>`;
-      return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Everyone done – reveal</button>`;
+      const need = mustDecide(g);
+      const btns = free.map(i => {
+        const on = passed(g, i), who = free.length > 1 ? esc(g.players[i].name) + ': ' : '';
+        return `<button class="ghost ${on ? 'pass-on' : ''}" data-act="token-pass" data-p="${i}" data-on="${on ? 0 : 1}" aria-pressed="${on}">${who}${on ? '✓ No token' : 'No token'}</button>`;
+      }).join('');
+      return `<div class="foot-main">${txt}</div><div class="pass-box">${btns}<span class="muted small">${need.filter(i => passed(g, i)).length}/${need.length} want no token</span></div>`;
     }
     case 'start-result':
     case 'result': {
@@ -2034,7 +2181,7 @@ function tokenTray(g) {
     const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
     return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${P.color}" title="${esc(P.name)}: ${n} Token">
       <div class="tok-stack" style="--h:${Math.max(1, show)}">${stack}</div>
-      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : n + '×'}</b></div>
+      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : g.phase === 'tokens' && passed(g, i) ? 'no token' : n + '×'}</b></div>
     </div>`;
   });
   return { html: `<aside class="tok-tray" style="--cols:${cols}">${piles.join('')}</aside>`, cols };
@@ -2208,7 +2355,7 @@ function overView() {
 }
 
 function modals() {
-  return seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
+  return songModal() + seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
 }
 
 function sfxOnPhase() {
@@ -2225,6 +2372,7 @@ function render() {
   save();
   publishIfHost();
   sfxOnPhase();
+  syncPeek();
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
   fitZoom();
   let view;

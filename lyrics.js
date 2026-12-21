@@ -13,6 +13,9 @@ window.LYR = (() => {
     HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
   };
   const SYNC = window.LYRICSYNC || {};
+  // YouTube-ids mit fest ins Bild geschriebenem Liedtext (auch übersetzt). Den kann der Player nicht ausblenden,
+  // darum kommen diese Songs nicht in den Stapel, bis lyricsync.js ein anderes Video für sie hat.
+  const TEXT_IN_VIDEO = new Set(['E7sP6t1QyrI', 'JIddQ2m4oXw', 'OK_b2-w0u60', 'XtxYMmRYY7M', '5TE8g7jE6mA', 'S4Pco6jPMEM']);
   const TIMED = { answer: ANSWER_MS, buzz: BUZZ_MS, steal: STEAL_MS };
 
   // Oberflächen-Zustand dieses Geräts (nicht gespeichert, nicht verschickt)
@@ -38,7 +41,7 @@ window.LYR = (() => {
   function deckIds(market) {
     const seen = new Set(), ids = [];
     SONGS.forEach((s, i) => {
-      if (!SYNC[s[5]] || seen.has(s[5]) || !inLyDeck(market, s, i)) return;
+      if (!SYNC[s[5]] || TEXT_IN_VIDEO.has(SYNC[s[5]][0]) || seen.has(s[5]) || !inLyDeck(market, s, i)) return;
       seen.add(s[5]); ids.push(i);
     });
     return ids;
@@ -322,6 +325,8 @@ window.LYR = (() => {
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0 },
         events: {
           onReady: () => { YTP.ready = true; setVolume(volume); if (clipReq) startClip(); placeDock(); },
+          onApiChange: noCaptions,           // Untertitel-Modul wurde geladen
+          onStateChange: e => onPlayerState(e.data),
           onError: e => onPlayerError(e.data),
         },
       });
@@ -334,6 +339,22 @@ window.LYR = (() => {
       s.src = 'https://www.youtube.com/iframe_api';
       document.head.appendChild(s);
     }
+  }
+  // Untertitel würden die Lösung zeigen. YouTube schaltet sie je nach Konto oder Video von selbst ein
+  // und lädt sie pro Video neu, darum bei jedem Video wieder ausschalten.
+  function noCaptions() {
+    const p = YTP.player;
+    if (!p || !p.unloadModule) return;
+    try { p.setOption('captions', 'track', {}); } catch { /* Modul nicht geladen */ }
+    try { p.unloadModule('captions'); } catch { /* egal */ }
+  }
+  // Nach dem Stopp ließ sich das Video durch Antippen (oder die Medientasten) weiterspielen, und man hörte die Lösung.
+  // Erlaubt ist das erst nach dem Aufdecken.
+  function onPlayerState(state) {
+    if (clipReq) return;   // Ausschnitt läuft, darum kümmert sich startClip()
+    const g = S.game, free = g && g.mode === 'lyrics' && S.screen === 'game' && g.phase === 'reveal';
+    if (state === 1 && !free) { YTP.player.pauseVideo(); return; }
+    setOnAir(state === 1);
   }
   function onPlayerError(code) {
     const g = S.game;
@@ -378,9 +399,13 @@ window.LYR = (() => {
         return;
       }
       setBlocked(false);
+      if (!inside) noCaptions();
       if (t < r.from - 1.5 || t > r.to + 1.5) { if (Date.now() - lastSeek > 800) { p.seekTo(r.from, true); lastSeek = Date.now(); } return; }
       if (t < r.to) { inside = true; return; }
-      if (inside) { p.pauseVideo(); clearInterval(watch); clipReq = null; setOnAir(false); if (r.onEnd) r.onEnd(); }
+      if (inside) {
+        p.pauseVideo(); clearInterval(watch); clipReq = null; setOnAir(false);
+        if (r.onEnd) { p.seekTo(r.from, true); r.onEnd(); }   // zurückspulen: selbst ein kurzes Antippen verrät dann nichts
+      }
     }, 30);
   }
   function stopClip() {
@@ -418,7 +443,7 @@ window.LYR = (() => {
     if (inGame || (isLyrics() && S.screen === 'room')) ensurePlayer();   // schon im Warteraum laden
     placeDock();
     if (!inGame) { if (clipReq) stopClip(); return; }
-    if (!g.clip) return;
+    if (!g.clip) { if (YTP.ready && YTP.player.getPlayerState() === 1) stopClip(); return; }   // nächster Song wird gemischt
     const seq = `${g.songNo}|${g.playSeq}`;
     if ((g.phase === 'listen' || g.phase === 'answer') && L.played !== seq) {
       L.played = seq;
@@ -514,10 +539,15 @@ window.LYR = (() => {
     const noise = g.phase === 'load';
     const blocked = L.blocked && ['listen', 'answer', 'reveal'].includes(g.phase);
     const cls = [L.onAir ? 'on' : '', g.phase === 'buzz' ? 'buzz' : '', blocked ? 'blocked' : ''].join(' ');
+    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? '<span class="ly-screen-msg">Next song …</span>' : ''}</div>`);
+  }
+  // Warteraum: Fernseher mit Rauschen. Ohne die id „ly-screen“, damit der Player hier nie eingeblendet wird
+  const idleTv = () => tvBox('idle', '<div class="ly-screen static"><span class="ly-screen-msg">Lyrics</span></div>');
+  function tvBox(cls, screen) {
     return `<div class="tv ${cls}">
       <div class="tv-ant" aria-hidden="true"><i></i><i></i><b></b></div>
       <div class="tv-body">
-        <div class="tv-bezel"><div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? '<span class="ly-screen-msg">Next song …</span>' : ''}</div></div>
+        <div class="tv-bezel">${screen}</div>
         <div class="tv-panel" aria-hidden="true">
           <span class="tv-lamp"></span><span class="tv-air">on air</span>
           <span class="tv-knob"></span><span class="tv-knob k2"></span>
@@ -771,7 +801,7 @@ window.LYR = (() => {
   }
 
   return {
-    DECKS, isLyrics, settings, start, run, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
+    DECKS, isLyrics, settings, idleTv, start, run, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
     homeMain, rulesHtml, summary, settingsModal, actions, input, change, resume, correct, count: () => Object.keys(SYNC).length,
   };
 })();

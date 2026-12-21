@@ -271,6 +271,7 @@ main.game { max-width: 1240px; padding-top: 12px; container-type: inline-size; }
 .turntable.on .tt-led { background: #5dff9a; box-shadow: 0 0 8px #5dff9a; }
 .tt-ctrl { display: flex; align-items: center; gap: 8px; width: 236px; }
 .tt-ctrl button.icon { width: 28px; height: 28px; font-size: 15px; background: rgba(255,255,255,.9); color: #1d1a16; border-color: #1d1a16; }
+#tt-pause { font-size: 10px; line-height: 1; }
 .play-track { flex: 1; height: 6px; background: rgba(0,0,0,.25); border-radius: 99px; overflow: hidden; }
 #play-bar { height: 100%; background: #fff; transition: width .25s linear; }
 .tt-time { font-size: 11px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; width: 58px; white-space: nowrap; text-align: right; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
@@ -319,6 +320,9 @@ main.game { max-width: 1240px; padding-top: 12px; container-type: inline-size; }
 .front-foot { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; }
 .foot-main { flex: 1 1 380px; min-width: 0; }
 .foot-main > p { margin: 0 0 8px; }
+/* „No token“-Knöpfe in der Token-Phase */
+.pass-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; }
+.pass-on { border-color: var(--ok); color: var(--ok); }
 .hint { color: var(--accent-ink); font-weight: 700; }
 
 /* Karten */
@@ -376,15 +380,19 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .tcard.settle { animation: settle .45s cubic-bezier(.2,.9,.3,1.4); }
 @keyframes settle { 0% { transform: translateY(-16px) scale(1.06); } 60% { transform: translateY(3px) scale(.98); } 100% { transform: none; } }
 
-/* Lücken für Token */
-.tgap { width: 0; margin: 0 -5px; flex: none; align-self: center; display: grid; place-items: center; transition: width .25s cubic-bezier(.2,.9,.3,1.2), margin .25s; }
+/* Lücken für Token: ohne Token 0 px breit, damit der Zeitstrahl nicht verrutscht. Beim Ziehen geht nur die Lücke
+   unter dem Token auf (.hot). Nach dem Antippen eines Tokens (.tok-open) liegen die Ziele über den Karten. */
+.tgap { width: 0; margin: 0 -5px; flex: none; align-self: center; display: grid; place-items: center; justify-content: center; transition: width .25s cubic-bezier(.2,.9,.3,1.2), margin .25s; }
 .tgap .drop { width: 46px; height: 46px; border-radius: 50%; border: 2.5px dashed var(--accent); opacity: 0; scale: .4; transition: opacity .2s, scale .2s, background .15s; }
-.timeline.tok-open .tgap, .tgap.has, .tgap.hint { width: 54px; margin: 0; }
-.timeline.tok-open .tgap .drop { opacity: 1; scale: 1; }
+.tgap.hot, .tgap.has, .tgap.hint { width: 54px; margin: 0; }
+.timeline.tok-open { padding: 0 24px; }
+.timeline.tok-open .tgap { position: relative; z-index: 5; }
+.timeline.tok-open .tgap .drop { opacity: 1; scale: 1; background: var(--card); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.tgap.hot .drop { opacity: 1; }
 .tgap.hot .drop { background: var(--accent-soft); scale: 1.3 !important; border-style: solid; }
 button.tgap { padding: 0; border: 0; background: none; border-radius: 50%; height: 80px; }
 button.tgap:hover:not(:disabled) { box-shadow: none; transform: none; }
-button.tgap:hover .drop { background: var(--accent-soft); }
+.timeline.tok-open button.tgap:hover .drop { background: var(--accent-soft); }
 .tgap.has { flex-direction: column; gap: 4px; }
 .tgap .chip { width: 46px; height: 46px; font-size: 15px; border-width: 3px; animation: drop-in .4s cubic-bezier(.2,.9,.3,1.5); }
 @keyframes drop-in { from { transform: translateY(-34px) scale(1.5); opacity: 0; } }
@@ -637,6 +645,24 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
 .modal.lift { z-index: 83; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; scale: .96; } }
+/* Große Karte */
+.tcard[data-act] { cursor: pointer; }
+.smodal { width: min(620px, calc(var(--vw, 1vw) * 100 - 28px)); display: flex; gap: 22px; align-items: center; padding: 22px; }
+.sm-close { position: absolute; right: 12px; top: 12px; z-index: 1; }
+.sm-cover { flex: 0 0 250px; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--accent); display: grid; place-items: center; }
+.sm-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sm-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sm-year { font-family: var(--display); font-weight: 900; font-size: 40px; line-height: 1; }
+.smodal h3 { margin: 6px 0 2px; font-size: 22px; line-height: 1.2; }
+.sm-artist { margin: 0 0 12px; color: var(--ink-2); font-weight: 700; }
+.smodal dl { margin: 0 0 14px; font-size: 14px; }
+.smodal dl > div { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+.smodal dt { flex: 0 0 76px; color: var(--ink-2); font-weight: 700; }
+.smodal dd { margin: 0; min-width: 0; }
+@media (max-width: 760px) {
+  .smodal { flex-direction: column; align-items: stretch; gap: 14px; }
+  .sm-cover { flex: none; width: min(230px, 62%); align-self: center; }
+}
 .pmodal { display: flex; flex-direction: column; align-items: center; }
 .pmodal .set-head { width: 100%; }
 .pmodal .pc-avatar { margin-top: 6px; }
@@ -762,6 +788,9 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
 .tv-grill i { width: 26px; height: 3px; border-radius: 2px; background: rgba(30,12,4,.45); box-shadow: 0 1px 0 rgba(255,220,180,.15); }
 .tv-legs { display: flex; justify-content: space-between; width: 70%; margin-top: -2px; }
 .tv-legs i { width: 12px; height: 9px; border-radius: 0 0 4px 4px; background: #2b1a10; }
+/* Warteraum: kleiner, damit bis zu 8 Plätze drumherum passen */
+.tv.idle { scale: .8; }
+.tv.idle .ly-screen-msg { animation: none; font-size: 20px; }
 .tv.buzz .tv-body { animation: tv-buzz .55s ease-in-out infinite; }
 @keyframes tv-buzz { 50% { box-shadow: inset 0 2px 0 rgba(255,225,190,.28), inset 0 -5px 0 rgba(0,0,0,.25), 0 0 0 4px #e5342a, 0 0 26px rgba(229,52,42,.7); } }
 .tv.blocked .tv-body { box-shadow: inset 0 2px 0 rgba(255,225,190,.28), inset 0 -5px 0 rgba(0,0,0,.25), 0 0 0 3px rgba(255,226,122,.85), 0 18px 30px -14px rgba(0,0,0,.8); }
@@ -862,6 +891,8 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
   .tv-body { padding: 8px; border-radius: 20px; }
   .tv-bezel { padding: 7px; border-radius: 18px; }
   .ly-screen { width: 236px; }
+  .tv.idle { scale: .56; }
+  .tv.idle .ly-screen-msg { font-size: 26px; }
   .ly.game .center .side { width: 64px; }
   .ly-front { padding: 8px 10px 10px; }
   .ly-main { gap: 8px; min-height: 120px; }

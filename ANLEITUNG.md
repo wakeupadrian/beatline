@@ -37,13 +37,14 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - Everyone sits around a table. Whoever's turn it is sits **at the front**, and their timeline lies large in front of everyone, the same on every device. When the next turn starts, the table rotates.
 - The **turntable** in the middle plays the preview on a loop. Next to it are the deck and the round or token timer.
 - Every revealed card shows cover, year, title and artist. All card backs look the same.
+- **Tap a revealed card** to see it large: full title and artist, release date, album, genre and length. The song plays on your device only; the song of the round pauses and carries on when you close the card.
 - ⚙ at the top right: volume for the song, the log-in sound and the timer. ☾ / ☀ switches dark and light mode.
 
 ## Music
 
 - The previews (30 seconds each) come from Apple's public music search and play right in the browser. No account, no subscription, nothing to set up – just internet.
 - Connect your laptop or phone to a speaker. ⚙ → ▶ next to “Song” tests the sound.
-- The song starts by itself and loops until the reveal. If the browser blocks it, tap the turntable. “↺” plays the preview from the start.
+- The song starts by itself and loops until the reveal. If the browser blocks it, tap the turntable. “↺” plays the preview from the start, “❚❚” pauses it – only on your device, the others keep listening.
 - Logging in plays a short arcade sound; while the token timer runs, it beeps every second (higher for the last 3 seconds).
 - Title and artist are shown nowhere until the reveal.
 - If a song has no preview, it is replaced automatically.
@@ -55,7 +56,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
 - **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
 - Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
-- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. If nobody else has a token, the card is revealed right away.
+- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. Don't want to place one? Tap **No token** – once everyone else with a token has tapped it, the card is revealed without waiting for the timer. You can still change your mind until then. If somebody has placed a token, the timer runs to the end. If nobody else has a token, the card is revealed right away.
 - **Reveal:** placed right → you keep the card. Wrong, but a token is right → its owner gets the card. Otherwise it's discarded. Placed tokens are always gone.
 - Tokens can only be used for placing.
 - Same year as a card in the timeline? It may go right before or after it.
