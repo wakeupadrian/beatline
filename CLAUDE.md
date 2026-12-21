@@ -178,6 +178,9 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Suchleiste „Is my song in Beatline?“ auf Startbildschirm und im Warteraum, Songwünsche landen per GitHub Action in `SONGWUENSCHE.md` (#1).
 - Deck „German charts“ nur noch deutschsprachig, 154 Songs (`german.js`, #3).
 - **Lyrics-Modus** (#12): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (363 von 364 Songs spielbar) und Hiphop & RnB (Datensuche lief beim Merge noch, 375 von 1.425 spielbar – `lyricsync.js` nach Abschluss neu bauen). Startbildschirm ohne „Local“.
+- Token-Phase: jede Lücke auch bei langem Zeitstrahl erreichbar (#5), „No token“ statt direktem Skip (#7).
+- Pause-Knopf am Plattenspieler (#8), aufgedeckte Karten antippen zeigt sie groß und spielt sie an (#10).
+- Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16).
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
