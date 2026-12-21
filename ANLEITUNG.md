@@ -43,7 +43,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 
 - The previews (30 seconds each) come from Apple's public music search and play right in the browser. No account, no subscription, nothing to set up – just internet.
 - Connect your laptop or phone to a speaker. ⚙ → ▶ next to “Song” tests the sound.
-- The song starts by itself and loops until the reveal. If the browser blocks it, tap the turntable. “↺” plays the preview from the start.
+- The song starts by itself and loops until the reveal. If the browser blocks it, tap the turntable. “↺” plays the preview from the start, “❚❚” pauses it – only on your device, the others keep listening.
 - Logging in plays a short arcade sound; while the token timer runs, it beeps every second (higher for the last 3 seconds).
 - Title and artist are shown nowhere until the reveal.
 - If a song has no preview, it is replaced automatically.

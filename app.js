@@ -571,6 +571,8 @@ MUSIC.onChange(() => {
       tt.querySelector('.tt-btn').textContent = U.playing ? '♪' : '▶';
       if (U.playing) tt.disabled = false;
       else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
+      const pb = $('#tt-pause');
+      if (pb) pb.outerHTML = pauseBtn(U.playing || HIDDEN.includes(S.game.phase));
     } else render();
   }
   const bar = $('#play-bar'), tm = $('#play-time');
@@ -1899,6 +1901,12 @@ function seatHtml(g, i, k) {
   </div>`;
 }
 
+// Pause/Weiter – nur auf diesem Gerät, bei den Mitspielern läuft der Song weiter
+function pauseBtn(enabled) {
+  const on = U.playing, label = on ? 'Pause (only on this device)' : 'Play';
+  return `<button id="tt-pause" class="icon" data-act="${on ? 'pause' : 'play'}" ${enabled ? '' : 'disabled'} title="${label}" aria-label="${label}">${on ? '❚❚' : '▶'}</button>`;
+}
+
 function turntable(g) {
   const A = g.players[g.turn];
   const hidden = HIDDEN.includes(g.phase);
@@ -1918,6 +1926,7 @@ function turntable(g) {
     </button>
     <div class="tt-ctrl">
       <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="From the start" aria-label="Play from the start">↺</button>
+      ${pauseBtn(ready || on)}
       <div class="play-track"><div id="play-bar" style="width:${pct}%"></div></div>
       <span id="play-time" class="tt-time">${mine ? Math.floor(st.time) + ' / ' + Math.round(st.duration || 30) + ' s' : '0 / 30 s'}</span>
     </div>
