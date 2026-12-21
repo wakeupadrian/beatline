@@ -52,12 +52,22 @@ const HIPHOP = (() => {
   });
   return ids;
 })();
-// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, Chart-Decks ohne beide
+// Deck „German charts“ (german.js): nur deutschsprachige Songs. Eigene Songs mit Charts-Feld "G" plus
+// die über ihre Apple-id gelisteten deutschsprachigen Hits aus songs.js und hiphop.js (GERMAN_FROM_CHARTS).
+const GERMAN = (() => {
+  const want = new Set(window.GERMAN_FROM_CHARTS || []), seen = new Set(), ids = new Set();
+  SONGS.forEach((s, i) => {
+    if (s[3] === 'G') ids.add(i);
+    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+  });
+  return ids;
+})();
+// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts
 function inDeck(market, s, i) {
   if (market === 'HIPHOP') return HIPHOP.has(i);
-  if (s[3] === 'H') return false;
+  if (market === 'DE') return GERMAN.has(i);
+  if (s[3] === 'H' || s[3] === 'G') return false;
   if ((market === 'ADRIAN') !== (s[3] === 'A')) return false;
-  if (market === 'DE' && s[3] === 'US') return false;
   if (market === 'US' && s[3] === 'DE') return false;
   return true;
 }
@@ -1499,7 +1509,7 @@ function idleTurntable() {
 const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB' };
 const MARKET_INFO = {
   ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
-  DE: 'Hits from the German charts since 1976 – from Schlager and Neue Deutsche Welle to Deutschrap.',
+  DE: 'German-language hits since 1976 – from Schlager and Neue Deutsche Welle to Deutschpop and Deutschrap.',
   US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
   ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
   HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
