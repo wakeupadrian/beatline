@@ -762,6 +762,9 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
 .tv-grill i { width: 26px; height: 3px; border-radius: 2px; background: rgba(30,12,4,.45); box-shadow: 0 1px 0 rgba(255,220,180,.15); }
 .tv-legs { display: flex; justify-content: space-between; width: 70%; margin-top: -2px; }
 .tv-legs i { width: 12px; height: 9px; border-radius: 0 0 4px 4px; background: #2b1a10; }
+/* Warteraum: kleiner, damit bis zu 8 Plätze drumherum passen */
+.tv.idle { scale: .8; }
+.tv.idle .ly-screen-msg { animation: none; font-size: 20px; }
 .tv.buzz .tv-body { animation: tv-buzz .55s ease-in-out infinite; }
 @keyframes tv-buzz { 50% { box-shadow: inset 0 2px 0 rgba(255,225,190,.28), inset 0 -5px 0 rgba(0,0,0,.25), 0 0 0 4px #e5342a, 0 0 26px rgba(229,52,42,.7); } }
 .tv.blocked .tv-body { box-shadow: inset 0 2px 0 rgba(255,225,190,.28), inset 0 -5px 0 rgba(0,0,0,.25), 0 0 0 3px rgba(255,226,122,.85), 0 18px 30px -14px rgba(0,0,0,.8); }
@@ -862,6 +865,8 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
   .tv-body { padding: 8px; border-radius: 20px; }
   .tv-bezel { padding: 7px; border-radius: 18px; }
   .ly-screen { width: 236px; }
+  .tv.idle { scale: .56; }
+  .tv.idle .ly-screen-msg { font-size: 26px; }
   .ly.game .center .side { width: 64px; }
   .ly-front { padding: 8px 10px 10px; }
   .ly-main { gap: 8px; min-height: 120px; }

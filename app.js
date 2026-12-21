@@ -1689,7 +1689,7 @@ function roomView() {
     </div>
     <section class="room-table">
       <div class="felt"></div>
-      <div class="room-center">${idleTurntable()}</div>
+      <div class="room-center">${ly ? LYR.idleTv() : idleTurntable()}</div>
       ${seats}
     </section>
     ${actions}

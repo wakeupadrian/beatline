@@ -514,10 +514,15 @@ window.LYR = (() => {
     const noise = g.phase === 'load';
     const blocked = L.blocked && ['listen', 'answer', 'reveal'].includes(g.phase);
     const cls = [L.onAir ? 'on' : '', g.phase === 'buzz' ? 'buzz' : '', blocked ? 'blocked' : ''].join(' ');
+    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? '<span class="ly-screen-msg">Next song …</span>' : ''}</div>`);
+  }
+  // Warteraum: Fernseher mit Rauschen. Ohne die id „ly-screen“, damit der Player hier nie eingeblendet wird
+  const idleTv = () => tvBox('idle', '<div class="ly-screen static"><span class="ly-screen-msg">Lyrics</span></div>');
+  function tvBox(cls, screen) {
     return `<div class="tv ${cls}">
       <div class="tv-ant" aria-hidden="true"><i></i><i></i><b></b></div>
       <div class="tv-body">
-        <div class="tv-bezel"><div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? '<span class="ly-screen-msg">Next song …</span>' : ''}</div></div>
+        <div class="tv-bezel">${screen}</div>
         <div class="tv-panel" aria-hidden="true">
           <span class="tv-lamp"></span><span class="tv-air">on air</span>
           <span class="tv-knob"></span><span class="tv-knob k2"></span>
@@ -771,7 +776,7 @@ window.LYR = (() => {
   }
 
   return {
-    DECKS, isLyrics, settings, start, run, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
+    DECKS, isLyrics, settings, idleTv, start, run, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
     homeMain, rulesHtml, summary, settingsModal, actions, input, change, resume, correct, count: () => Object.keys(SYNC).length,
   };
 })();
