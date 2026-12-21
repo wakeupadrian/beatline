@@ -37,6 +37,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - Everyone sits around a table. Whoever's turn it is sits **at the front**, and their timeline lies large in front of everyone, the same on every device. When the next turn starts, the table rotates.
 - The **turntable** in the middle plays the preview on a loop. Next to it are the deck and the round or token timer.
 - Every revealed card shows cover, year, title and artist. All card backs look the same.
+- **Tap a revealed card** to see it large: full title and artist, release date, album, genre and length. The song plays on your device only; the song of the round pauses and carries on when you close the card.
 - ⚙ at the top right: volume for the song, the log-in sound and the timer. ☾ / ☀ switches dark and light mode.
 
 ## Music

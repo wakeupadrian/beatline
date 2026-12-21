@@ -645,6 +645,24 @@ button.rseat.open:hover .rs-plus { background: rgba(255,255,255,.2); transform: 
 .modal.lift { z-index: 83; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; scale: .96; } }
+/* Große Karte */
+.tcard[data-act] { cursor: pointer; }
+.smodal { width: min(620px, calc(var(--vw, 1vw) * 100 - 28px)); display: flex; gap: 22px; align-items: center; padding: 22px; }
+.sm-close { position: absolute; right: 12px; top: 12px; z-index: 1; }
+.sm-cover { flex: 0 0 250px; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--accent); display: grid; place-items: center; }
+.sm-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sm-txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sm-year { font-family: var(--display); font-weight: 900; font-size: 40px; line-height: 1; }
+.smodal h3 { margin: 6px 0 2px; font-size: 22px; line-height: 1.2; }
+.sm-artist { margin: 0 0 12px; color: var(--ink-2); font-weight: 700; }
+.smodal dl { margin: 0 0 14px; font-size: 14px; }
+.smodal dl > div { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+.smodal dt { flex: 0 0 76px; color: var(--ink-2); font-weight: 700; }
+.smodal dd { margin: 0; min-width: 0; }
+@media (max-width: 760px) {
+  .smodal { flex-direction: column; align-items: stretch; gap: 14px; }
+  .sm-cover { flex: none; width: min(230px, 62%); align-self: center; }
+}
 .pmodal { display: flex; flex-direction: column; align-items: center; }
 .pmodal .set-head { width: 100%; }
 .pmodal .pc-avatar { margin-top: 6px; }
