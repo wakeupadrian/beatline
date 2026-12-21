@@ -9,12 +9,27 @@ Musik-Zeitstrahl-Spiel im Browser mit zwei Spielmodi: **Timeline** (Hauptspiel) 
 
 ## Arbeitsregeln (vom Projektinhaber)
 
+Die Regeln gelten für Claude. „Fragen“ und „Go“ heißen immer: die Person, die gerade mit Claude arbeitet (Adrian oder Leon). Sagt sie Ja, geht es los. Mit dem jeweils anderen muss sich niemand vorher absprechen.
+
 1. **Regeländerungen erst erklären, dann bauen.** Neue oder geänderte Spielregeln zuerst kompakt beschreiben und auf ein ausdrückliches Go warten.
 2. **„Merk dir …“** heißt: nur notieren, nicht umsetzen.
 3. **Nie ungefragt committen oder pushen.** „Erst selbst testen“ heißt: lokal lassen. Push = sofort live für alle Mitspieler.
 4. Git-Identität: `wakeupadrian` mit der noreply-Adresse `wakeupadrian@users.noreply.github.com`, nie eine private Mail. Commits enden mit der Claude-Co-Author-Zeile.
 5. **Profilbilder nie reinzoomen.** Immer das größtmögliche Quadrat nehmen und auf die Person zentrieren, sodass sie komplett zu sehen ist. Breite Gruppenfotos bekommen lieber einen dunklen Rand oben und unten, als dass jemand abgeschnitten wird.
 6. Nur frei lizenzierte Bilder (z. B. Wikimedia Commons) mit Nachweis in `avatars/CREDITS.md`, oder Bilder, die der Inhaber selbst liefert.
+
+## Zusammenarbeit über GitHub-Issues
+
+Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, Inhaber des Repos) und **Leon** (`LeonHoehn`). Damit beide sehen, was neu ist, was gerade läuft und wer sich worum kümmert, läuft **jede Neuerung über ein Issue** in `wakeupadrian/beatline`.
+
+- **Neue Idee, neues Feature, Bug, Änderungswunsch:** Wenn der Nutzer Claude so etwas vorschlägt, legt Claude direkt ein Issue an, ohne extra nachzufragen. Vorher mit `gh issue list -R wakeupadrian/beatline --state all` prüfen, ob es schon eins gibt. Wenn ja, das bestehende nutzen.
+- **Inhalt:** kurzer Titel, im Text was gewünscht ist, warum, und woran man sieht, dass es fertig ist. Mehrere Ideen in einer Nachricht = mehrere Issues.
+- **Zuweisen:** Claude weist das Issue gleich der Person zu, die gerade mit Claude arbeitet (`gh issue edit <nr> --add-assignee @me`). Nennt der Nutzer jemand anderen, dann diese Person.
+- **Vor dem Bauen:** Das Issue ansehen. Ist es der anderen Person zugewiesen, nicht anfangen, sondern nachfragen. Damit kommt sich keiner in die Quere.
+- **Arbeiten:** Pro Issue ein eigener Branch vom aktuellen `main`, benannt `<stichwort>-<nr>` (z. B. `zoom-2`). Erst `git pull`, weil auch die Songwünsche-Action auf `main` committet.
+- **Abschließen:** Pull Request mit `Fixes #<nr>` im Text. Beim Merge schließt GitHub das Issue automatisch. Merge = sofort live, also nur getestet und erst, wenn die Person, die gerade mit Claude arbeitet, Ja sagt.
+- **Stand der Dinge:** Offene Issues zeigen, was ansteht und wer dran ist. Fragt der Nutzer „was steht an?“ oder „was ist neu?“, erst die Issues lesen.
+- Regel 1 gilt weiter: Bei neuen Spielregeln wird das Issue sofort angelegt, gebaut wird aber erst nach dem ausdrücklichen Go.
 
 ## Technik auf einen Blick
 
@@ -23,6 +38,9 @@ Musik-Zeitstrahl-Spiel im Browser mit zwei Spielmodi: **Timeline** (Hauptspiel) 
 - **Musik:** iTunes Search API (`itunes.apple.com/search`), 30-s-`previewUrl` direkt im `<audio>`. Kein Konto, kein Spotify (Spotify wurde bewusst entfernt: brauchte Premium und Login).
 - **Online:** öffentlicher MQTT-Broker HiveMQ (`wss://broker.hivemq.com:8884/mqtt`), Host-autoritativ.
 - **Speicher:** alles in `localStorage`, kein Server.
+- **Seiten-Zoom** (`fitZoom()` in `app.js`): Die Seite skaliert sich per CSS-`zoom` auf `<html>` selbst aufs Fenster, damit niemand Cmd +/– braucht (geht auf dem iPad nicht). Jede Ansicht hat eine Zielhöhe (`ZOOM_H`); Fenster bis 760 px Breite (Handy hochkant) bleiben ohne Zoom. Folgen für neuen Code:
+  - In `style.css` keine `vh`/`vw`, sondern `calc(var(--vh, 1vh) * N)` bzw. `--vw`.
+  - In JS Maße über `box(el)` statt `getBoundingClientRect()` und `ptX(e)`/`ptY(e)` statt `clientX`/`clientY`, sonst sitzen gezogene Karten neben dem Finger.
 - **Cache-Busting:** In `index.html` hängt an jedem Script/CSS `?v=<Zeitstempel>`. Nach jeder Änderung hochzählen, sonst sehen Spieler (und GitHub Pages) alte Dateien:
   ```bash
   v=$(date +%s) && sed -i '' -E "s/\?v=[0-9]+/?v=$v/g" index.html
@@ -33,11 +51,12 @@ Musik-Zeitstrahl-Spiel im Browser mit zwei Spielmodi: **Timeline** (Hauptspiel) 
 
 | Datei | Inhalt |
 |---|---|
-| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → german → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
 | `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `hiphop.js` | Deck „Hiphop & RnB“: `HIPHOP_FROM_PLAYLIST` (Apple-ids von 984 Songs aus `playlist.js`, nicht doppelt gespeichert) + 442 eigene Songs mit Charts-Feld `"H"`. Zusammen 1.425 Karten (eine Apple-id steht in `playlist.js` doppelt, zählt einmal) |
+| `german.js` | Deck „German charts“, nur deutschsprachige Songs: `GERMAN_FROM_CHARTS` (Apple-ids von 73 Songs aus `songs.js` und 3 aus `hiphop.js`, nicht doppelt gespeichert) + 78 eigene Songs mit Charts-Feld `"G"`. Zusammen 154 Karten |
 | `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
 | `lyrics.js` | `window.LYR`: kompletter Lyrics-Modus (Regeln, Host-Logik, YouTube-Player, Antwortprüfung, Ansichten, Raumeinstellungen). Wird vor `app.js` geladen und benutzt dessen Globals erst zur Laufzeit |
 | `lyricsync.js` | `window.LYRICSYNC`: pro Apple-id `[YouTube-id, LRCLIB-id, [[Start, Stopp, Zeile, Wörter, Prüfsumme], …]]`. Keine Lyrics |
@@ -81,7 +100,8 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 ## Datenformate
 
 **Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat, Apple-id]`
-- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js`; das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`.
+- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`) oder `"G"` (nur im Deck „German charts“, `german.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js`; das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`, das Deck „German charts“ die Menge `GERMAN`. Englische `"DE"`-Hits (z. B. Modern Talking) sind nur noch in „Charts – 50 years“.
+- `german.js`: Jahr = Chart-Jahr; Monat nur, wenn Apples Veröffentlichungsdatum zum Jahr passt (bzw. ein Jahr früher liegt, dann zählt das frühere). Sonst `0`: 39 der 78 neuen Songs haben keinen Monat und fehlen im Modus Month/Year.
 - `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 492 von 515 haben einen Monat.
 - `playlist.js` wird nach `songs.js` geladen und hängt hinten an, damit die Indizes der Chart-Songs gleich bleiben. Jahr/Monat dort = Veröffentlichung von Album bzw. Single laut Apple Music; ausgegraute Spotify-Titel und Songs ohne Datum sind nicht drin.
 - `Apple-id`: Track-Nummer bei Apple Music, bevorzugt die **Explicit-Version** (die Apple-Suche liefert nur noch zensierte). Alle Songs haben eine; Songs ganz ohne Apple-Vorschau wurden entfernt (u. a. Tic Tac Toe, „Wir sind wir“, „Horny '98“, „Friesenjung“ – davon gibt es bei Apple nur Klingelton/Sped-up). Bei der Auswahl werden Remixe, Live-, DJ-Mix-, Sped-up- und Neuaufnahme-Versionen gemieden; wo Apples Suche nur solche zeigt, wurde das Original über die Songliste des Künstlers bzw. das Originalalbum gesucht. Neue Songs ohne id gehen auch, dann sucht das Spiel nach Interpret + Titel.
@@ -121,6 +141,13 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
 - Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
 
+## Song-Suche und Songwünsche
+
+- **Suchleiste** „Is my song in Beatline?“ auf dem Startbildschirm und im Warteraum (`songCheck()` in `app.js`): sucht in allen Decks, zeigt bis zu 5 Treffer mit den Decks, in denen der Song ist (`songIndex()` fasst gleiche Songs aus mehreren Dateien zusammen). Ohne Treffer oder „Not the one you mean?“ → **Suggest**.
+- **Wunsch abschicken:** `NET.wish(text)` legt ihn als retained Nachricht auf einem eigenen Topic `jahrgang-q7x2k/wishes/v1/<zufällig>` beim HiveMQ-Broker ab. Kein Schlüssel im Spiel-Code.
+- **Abholen:** Die GitHub Action `.github/workflows/songwuensche.yml` läuft alle 6 Stunden (oder von Hand unter „Actions“), holt mit `.github/scripts/songwuensche.py` alle Wünsche, hängt neue als `- [ ] Datum · \`Wunsch\`` an `SONGWUENSCHE.md` an, pusht auf `main` und löscht die Wünsche danach auf dem Broker. Doppelte Wünsche werden nur einmal eingetragen.
+- Grenzen: Der Broker garantiert nicht, dass retained Nachrichten liegen bleiben; Wünsche sind öffentlich lesbar. GitHub schaltet zeitgesteuerte Actions nach 60 Tagen ohne Aktivität im Repo ab (unter „Actions“ wieder einschalten).
+
 ## localStorage-Schlüssel
 
 `jg.state.v2` (Spiel, inkl. `settings.mode`/`settings.ly` des Lyrics-Modus), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
@@ -140,12 +167,15 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
-- Decks „Charts – 50 years“, „German charts“, „US charts“, „Adrian's playlist“ (1.979 Songs, `playlist.js`) und „Hiphop & RnB“ (1.425 Songs, `hiphop.js`: Hip-Hop/R&B-Charthits 1979–heute + Rap aus Adrians Playlists ab ca. 5 Mio. monatlichen Hörern), jeweils mit Beschreibung.
+- Decks „Charts – 50 years“, „German charts“ (154 deutschsprachige Songs, `german.js`), „US charts“, „Adrian's playlist“ (1.979 Songs, `playlist.js`) und „Hiphop & RnB“ (1.425 Songs, `hiphop.js`: Hip-Hop/R&B-Charthits 1979–heute + Rap aus Adrians Playlists ab ca. 5 Mio. monatlichen Hörern), jeweils mit Beschreibung.
 - Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
 - Musik robust: Warten statt Hängen bei Apple-Sperre, Songs ohne Vorschau werden vorab aussortiert.
 - Explicit-Versionen: jeder Song hat seine Apple-id (6. Feld), Songs ganz ohne Apple-Vorschau entfernt.
-- **Lyrics-Modus** (live seit 21.12.2026): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (363 von 364 Songs spielbar) und Hiphop & RnB (Datensuche lief beim Push noch, 375 von 1.425 spielbar – `lyricsync.js` nach Abschluss neu bauen). Startbildschirm ohne „Local“.
-
+- Seiten-Zoom: passt sich selbst an jede Bildschirmgröße an, auch auf dem iPad (#2).
+- Suchleiste „Is my song in Beatline?“ auf Startbildschirm und im Warteraum, Songwünsche landen per GitHub Action in `SONGWUENSCHE.md` (#1).
+- Deck „German charts“ nur noch deutschsprachig, 154 Songs (`german.js`, #3).
+- **Lyrics-Modus** (#12): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (363 von 364 Songs spielbar) und Hiphop & RnB (Datensuche lief beim Merge noch, 375 von 1.425 spielbar – `lyricsync.js` nach Abschluss neu bauen). Startbildschirm ohne „Local“.
+- To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 

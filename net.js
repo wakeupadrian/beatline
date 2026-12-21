@@ -6,6 +6,9 @@
 window.NET = (() => {
   const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
   const PREFIX = 'jahrgang-q7x2k/v1/';
+  // Songwünsche: je Wunsch ein eigenes Topic mit retained Nachricht, damit er liegen bleibt,
+  // bis die GitHub Action (.github/workflows/songwuensche.yml) ihn abholt und löscht.
+  const WISH_PREFIX = 'jahrgang-q7x2k/wishes/v1/';
   const CID_KEY = 'jg.cid';
   const NET_KEY = 'jg.net';
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -62,8 +65,25 @@ window.NET = (() => {
     client.publish(base() + '/' + kind, JSON.stringify(obj), { qos: 1, retain: !!retain });
   }
 
+  // Schickt einen Songwunsch. Nutzt die offene Raum-Verbindung oder baut kurz eine eigene auf.
+  function wish(text) {
+    return new Promise((ok, fail) => {
+      if (typeof mqtt === 'undefined') { fail(new Error('No connection – are you online?')); return; }
+      const topic = WISH_PREFIX + rand(16, 'abcdefghijklmnopqrstuvwxyz0123456789');
+      const msg = JSON.stringify({ q: String(text).slice(0, 120), at: new Date().toISOString() });
+      const send = (c, done) => c.publish(topic, msg, { qos: 1, retain: true }, err => { done(); if (err) fail(new Error('Could not send your wish – try again.')); else ok(); });
+      if (client && status === 'online') { send(client, () => {}); return; }
+      const c = mqtt.connect(BROKER, { clientId: 'jgw_' + cid + '_' + rand(4, CODE_CHARS), clean: true, reconnectPeriod: 0, connectTimeout: 8000 });
+      const end = () => { clearTimeout(timer); try { c.end(); } catch { /* egal */ } };
+      const timer = setTimeout(() => { end(); fail(new Error('No connection – try again later.')); }, 10000);
+      c.on('connect', () => send(c, end));
+      c.on('error', () => { end(); fail(new Error('No connection – try again later.')); });
+    });
+  }
+
   return {
     cid,
+    wish,
     get role() { return role; },
     get room() { return room; },
     get name() { return name; },

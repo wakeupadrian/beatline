@@ -102,7 +102,7 @@ All songs are in `songs.js`, one line per song:
 [1983, "Nena", "99 Luftballons", "DE", 1],
 ```
 
-Year = year of first release · Charts: `DE`, `US`, `B` (both) `A` (Adrian's playlist, in `playlist.js`) or `H` (Hiphop & RnB, in `hiphop.js`) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
+Year = year of first release · Charts: `DE`, `US`, `B` (both) `A` (Adrian's playlist, in `playlist.js`) `H` (Hiphop & RnB, in `hiphop.js`) or `G` (German charts, in `german.js`) · last number = release month (1–12, 0 = unknown; only used for Month/Year). Just add or delete lines.
 The years come from my knowledge, not from a database – if a year looks wrong, fix it in the file.
 
 ## Files
@@ -119,6 +119,7 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `songs.js` | Song list (charts) |
 | `playlist.js` | Adrian's playlist (deck “Adrian's playlist”) |
 | `hiphop.js` | Deck “Hiphop & RnB” (own songs plus songs from Adrian's playlist, listed by Apple id) |
+| `german.js` | Deck “German charts”: German-language songs only (own songs plus German-language hits from the other lists, listed by Apple id) |
 | `lyrics.js` | Lyrics mode: rules, YouTube player, answer check, screens |
 | `lyricsync.js` | Lyrics mode: for each song the YouTube video and the 3 stopping points (no lyrics) |
 | `style.css` | Design |

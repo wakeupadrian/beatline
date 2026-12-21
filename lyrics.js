@@ -404,9 +404,9 @@ window.LYR = (() => {
     const slot = document.getElementById('ly-screen');
     // Beim Mischen zeigt der Fernseher Rauschen – dann liegt der Player beiseite
     if (!slot || slot.classList.contains('static')) { dock.classList.add('off'); return; }
-    const r = slot.getBoundingClientRect();
+    const r = box(slot);   // Seiten-Zoom: CSS-px der Seite statt Bildschirm-px
     dock.classList.remove('off');
-    dock.style.left = r.left + scrollX + 'px'; dock.style.top = r.top + scrollY + 'px';
+    dock.style.left = r.left + scrollX / ZOOM + 'px'; dock.style.top = r.top + scrollY / ZOOM + 'px';
     dock.style.width = r.width + 'px'; dock.style.height = r.height + 'px';
   }
   addEventListener('resize', placeDock);

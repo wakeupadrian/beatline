@@ -52,12 +52,22 @@ const HIPHOP = (() => {
   });
   return ids;
 })();
-// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, Chart-Decks ohne beide
+// Deck „German charts“ (german.js): nur deutschsprachige Songs. Eigene Songs mit Charts-Feld "G" plus
+// die über ihre Apple-id gelisteten deutschsprachigen Hits aus songs.js und hiphop.js (GERMAN_FROM_CHARTS).
+const GERMAN = (() => {
+  const want = new Set(window.GERMAN_FROM_CHARTS || []), seen = new Set(), ids = new Set();
+  SONGS.forEach((s, i) => {
+    if (s[3] === 'G') ids.add(i);
+    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+  });
+  return ids;
+})();
+// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts
 function inDeck(market, s, i) {
   if (market === 'HIPHOP') return HIPHOP.has(i);
-  if (s[3] === 'H') return false;
+  if (market === 'DE') return GERMAN.has(i);
+  if (s[3] === 'H' || s[3] === 'G') return false;
   if ((market === 'ADRIAN') !== (s[3] === 'A')) return false;
-  if (market === 'DE' && s[3] === 'US') return false;
   if (market === 'US' && s[3] === 'DE') return false;
   return true;
 }
@@ -112,7 +122,47 @@ const U = {
   booted: false,
   turnSig: null, lastTurn: null, lastN: 0, turnAnim: null,
   ringRot: 0, ringFrom: 0,
+  songQ: '',            // Suchleiste „Is my song in Beatline?“
+  songSent: new Set(),  // schon geschickte Songwünsche (diese Sitzung)
+  songBusy: false,
 };
+
+// ---------- Seiten-Zoom ----------
+// Statt Cmd +/– passt sich die Seite selbst ans Fenster an: Jede Ansicht braucht etwa ZOOM_H px Höhe
+// (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Zeitstrahl). Zu niedrige Fenster (Laptop, iPad quer)
+// werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
+// aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
+const ZOOM_H = { game: 1090, lyrics: 760, room: 900, home: 680 }; // room + home inkl. Suchleiste „Is my song in Beatline?“; lyrics = Lyrics-Spielansicht (füllt das Fenster selbst)
+const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
+let ZOOM = 1, zoomSig = '';
+function zoomHeight() { // gleiche Reihenfolge wie in render()
+  if (NET.role === 'guest' && !U.netReady) return ZOOM_H.home;
+  if (NET.role === 'local' && U.joinCode) return ZOOM_H.home;
+  if (S.screen === 'game' && S.game) return S.game.mode === 'lyrics' ? ZOOM_H.lyrics : ZOOM_H.game;
+  if (S.screen === 'home' && NET.role === 'local') return ZOOM_H.home;
+  return ZOOM_H.room;
+}
+function fitZoom() {
+  const w = innerWidth, h = innerHeight; // Bildschirm-px, hängen nicht vom CSS-Zoom ab
+  let z = w <= ZOOM_PHONE ? 1 : Math.min(h / zoomHeight(), Math.max(1, w / ZOOM_W));
+  z = Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)) * 100) / 100;
+  const sig = `${z}|${w}|${h}`;
+  if (sig === zoomSig) return;
+  zoomSig = sig;
+  ZOOM = z;
+  const root = document.documentElement.style;
+  root.zoom = z === 1 ? '' : String(z);
+  // vh/vw würden mitgezoomt; style.css rechnet darum mit diesen Werten
+  root.setProperty('--vh', (h / z / 100) + 'px');
+  root.setProperty('--vw', (w / z / 100) + 'px');
+}
+// getBoundingClientRect und clientX liefern Bildschirm-px. Die Spiel-Logik rechnet in CSS-px der Seite,
+// darum durch den Zoom teilen (bei ZOOM = 1 ändert sich nichts).
+function box(el) {
+  const r = el.getBoundingClientRect();
+  return { left: r.left / ZOOM, top: r.top / ZOOM, right: r.right / ZOOM, bottom: r.bottom / ZOOM, width: r.width / ZOOM, height: r.height / ZOOM };
+}
+const ptX = e => e.clientX / ZOOM, ptY = e => e.clientY / ZOOM;
 
 function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
 function loadLocal() { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } }
@@ -632,6 +682,7 @@ const ACTIONS = {
   'set-diff'(el) { S.settings.difficulty = el.dataset.v === 'month' ? 'month' : 'year'; },
   'start'() { U.modal = null; startGame(); },
   'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
+  'suggest-song'() { suggestSong(); },
   'settings'() { U.settingsOpen = !U.settingsOpen; },
   'sfx-test'(el) {
     if (el.dataset.k === 'login') SFX.login();
@@ -832,6 +883,7 @@ document.addEventListener('input', e => {
   else if (b === 'draft-name') { if (U.draft) U.draft.name = el.value; }
   else if (b === 'draft-members') { if (U.draft) U.draft.members = el.value; }
   else if (b === 'av-search') { U.avQuery = el.value; render(); }
+  else if (b === 'songq') { U.songQ = el.value; render(); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
   else if (b) LYR.input(b, el);
 });
@@ -893,14 +945,14 @@ function layoutCenterX(el, tl, tr) { return tr.left + el.offsetLeft + el.offsetW
 function inZone(x, y) {
   const f = $('.front');
   if (!f) return false;
-  const r = f.getBoundingClientRect();
+  const r = box(f);
   return y > r.top - 170 && y < r.bottom + 40 && x > r.left - 80 && x < r.right + 80;
 }
 
 function startDrag(src, e) {
   const tl = document.querySelector('.timeline[data-drop]');
   if (!tl) return;
-  const r = src.getBoundingClientRect();
+  const r = box(src);
   const w = src.offsetWidth, h = src.offsetHeight;
   const home = { left: r.left + r.width / 2 - w / 2, top: r.top + r.height / 2 - h / 2, width: w, height: h };
   const ghost = src.cloneNode(true);
@@ -926,7 +978,7 @@ function startDrag(src, e) {
     ph = document.createElement('div');
     ph.className = 'tcard placeholder';
   }
-  U.drag = { ghost, ph, tl, fromTimeline, offX: e.clientX - home.left, offY: e.clientY - home.top, idx, inside: fromTimeline, lastX: e.clientX, tilt: 0, home };
+  U.drag = { ghost, ph, tl, fromTimeline, offX: ptX(e) - home.left, offY: ptY(e) - home.top, idx, inside: fromTimeline, lastX: ptX(e), tilt: 0, home };
   buzz(8);
   requestAnimationFrame(() => ghost.classList.add('lifted'));
   dragMove(e);
@@ -939,7 +991,7 @@ function startDrag(src, e) {
 function dropIndex(x, d) {
   const cards = realCards(d.tl);
   if (!cards.length) return 0;
-  const tr = d.tl.getBoundingClientRect();
+  const tr = box(d.tl);
   let i = 0;
   while (i < cards.length && layoutCenterX(cards[i], d.tl, tr) < x) i++;
   return i;
@@ -974,21 +1026,21 @@ function movePlaceholder(idx) {
 function dragMove(e) {
   const d = U.drag;
   if (!d) return;
-  const vx = e.clientX - d.lastX;
-  d.lastX = e.clientX;
+  const vx = ptX(e) - d.lastX;
+  d.lastX = ptX(e);
   d.tilt = Math.max(-12, Math.min(12, d.tilt * 0.7 + vx * 0.8));
-  d.ghost.style.left = (e.clientX - d.offX) + 'px';
-  d.ghost.style.top = (e.clientY - d.offY) + 'px';
+  d.ghost.style.left = (ptX(e) - d.offX) + 'px';
+  d.ghost.style.top = (ptY(e) - d.offY) + 'px';
   d.ghost.style.setProperty('--tilt', d.tilt.toFixed(1) + 'deg');
-  d.inside = inZone(e.clientX, e.clientY);
+  d.inside = inZone(ptX(e), ptY(e));
   // langer Zeitstrahl: am Rand mitscrollen
   const zone = d.tl.closest('.tl-wrap');
   if (zone && d.inside && zone.scrollWidth > zone.clientWidth) {
-    const zr = zone.getBoundingClientRect();
-    if (e.clientX < zr.left + 50) zone.scrollLeft -= 14;
-    else if (e.clientX > zr.right - 50) zone.scrollLeft += 14;
+    const zr = box(zone);
+    if (ptX(e) < zr.left + 50) zone.scrollLeft -= 14;
+    else if (ptX(e) > zr.right - 50) zone.scrollLeft += 14;
   }
-  let idx = d.inside ? dropIndex(e.clientX, d) : null;
+  let idx = d.inside ? dropIndex(ptX(e), d) : null;
   if (idx === null && d.fromTimeline) idx = d.idx; // Platzhalter bleibt liegen, bis man zurückkommt
   if (idx !== d.idx) { d.idx = idx; movePlaceholder(idx); }
   d.ghost.classList.toggle('away', !d.inside);
@@ -1024,7 +1076,7 @@ function dragEnd() {
   if (!d) return;
   const g = S.game;
   if (!d.inside || d.idx === null) { dragCancel(); return; }
-  const target = d.ph.getBoundingClientRect();
+  const target = box(d.ph);
   buzz(14);
   flyGhostTo(target, () => {
     if (S.game === g && (!d.fromTimeline || d.idx !== g.slot)) game('slot', { i: d.idx });
@@ -1041,7 +1093,7 @@ function dragCancel() {
 
 // Token: antippen = auswählen (dann Lücke antippen), ziehen = direkt in eine Lücke legen
 function startTokenDrag(chip, e, p) {
-  U.tdrag = { p, chip, x0: e.clientX, y0: e.clientY, moved: false, ghost: null, gap: null, home: null };
+  U.tdrag = { p, chip, x0: ptX(e), y0: ptY(e), moved: false, ghost: null, gap: null, home: null };
   document.addEventListener('pointermove', tokMove);
   document.addEventListener('pointerup', tokUp);
   document.addEventListener('pointercancel', tokCancel);
@@ -1051,9 +1103,9 @@ function tokMove(e) {
   const d = U.tdrag;
   if (!d) return;
   if (!d.moved) {
-    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 5) return;
+    if (Math.hypot(ptX(e) - d.x0, ptY(e) - d.y0) < 5) return;
     d.moved = true;
-    d.home = d.chip.getBoundingClientRect();
+    d.home = box(d.chip);
     const gh = document.createElement('span');
     gh.className = 'chip tok-ghost free';
     gh.textContent = d.chip.textContent;
@@ -1067,18 +1119,18 @@ function tokMove(e) {
     if (tl) tl.classList.add('tok-open');
     buzz(8);
   }
-  d.ghost.style.left = (e.clientX - 27) + 'px';
-  d.ghost.style.top = (e.clientY - 27) + 'px';
+  d.ghost.style.left = (ptX(e) - 27) + 'px';
+  d.ghost.style.top = (ptY(e) - 27) + 'px';
   let hot = null;
   const tl = $('.front .timeline');
   const tray = $('.tok-tray');
-  const overTray = tray && (r => e.clientX >= r.left - 6 && e.clientX <= r.right + 6 && e.clientY >= r.top - 6 && e.clientY <= r.bottom + 6)(tray.getBoundingClientRect());
-  if (tl && !overTray && inZone(e.clientX, e.clientY)) {
+  const overTray = tray && (r => ptX(e) >= r.left - 6 && ptX(e) <= r.right + 6 && ptY(e) >= r.top - 6 && ptY(e) <= r.bottom + 6)(box(tray));
+  if (tl && !overTray && inZone(ptX(e), ptY(e))) {
     // nächste freie Lücke nach Lage ohne Animationen – kein Flackern
-    const tr = tl.getBoundingClientRect();
+    const tr = box(tl);
     let bd = Infinity;
     tl.querySelectorAll('.tgap[data-gap]:not(.has)').forEach(gp => {
-      const dd = Math.abs(e.clientX - layoutCenterX(gp, tl, tr));
+      const dd = Math.abs(ptX(e) - layoutCenterX(gp, tl, tr));
       if (dd < bd) { bd = dd; hot = gp; }
     });
   }
@@ -1107,7 +1159,7 @@ function tokUp() {
     return;
   }
   if (d.gap) {
-    const r = d.gap.getBoundingClientRect();
+    const r = box(d.gap);
     const i = +d.gap.dataset.gap, p = d.p;
     buzz(14);
     tokFly(r.left + r.width / 2, r.top + r.height / 2, () => { tokCleanup(); game('token', { p, i }); render(); });
@@ -1466,6 +1518,7 @@ function homeView() {
           <button data-act="join-room">Join</button>
         </div>
       </div>
+      ${songCheck()}
       <section class="rules">
         <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} How to play</button>
         ${U.rulesOpen ? (ly ? LYR.rulesHtml() : rulesHtml()) : ''}
@@ -1476,6 +1529,71 @@ function homeView() {
       ${profileFields(PROFILE, 'me-name', 'me-name', 'me')}
     </section>
   </main>`;
+}
+
+// ---------- Song-Suche: „Is my song in Beatline?“ (Start und Warteraum) ----------
+// Sucht in allen Decks. Gleicher Song in mehreren Decks (z. B. Charts und Adrian's playlist) = eine Zeile.
+let SONG_INDEX = null;
+function songIndex() {
+  if (SONG_INDEX) return SONG_INDEX;
+  const byKey = new Map();
+  SONGS.forEach((s, i) => {
+    const key = MATCH.norm(s[2], true) + '|' + MATCH.norm(s[1]);
+    let e = byKey.get(key);
+    if (!e) { e = { title: s[2], artist: s[1], year: s[0], hay: MATCH.norm(s[2]) + '|' + MATCH.norm(s[1]), t: MATCH.norm(s[2]), decks: new Set() }; byKey.set(key, e); }
+    Object.keys(MARKETS).forEach(m => { if (inDeck(m, s, i)) e.decks.add(m); });
+  });
+  SONG_INDEX = [...byKey.values()];
+  return SONG_INDEX;
+}
+const songWords = q => q.split(/\s+/).map(w => MATCH.norm(w)).filter(Boolean);
+// Jedes getippte Wort muss in Titel oder Interpret vorkommen. Titel, die mit der Eingabe beginnen, zuerst.
+function findSongs(q) {
+  const words = songWords(q);
+  if (!words.length || words.join('').length < 3) return null;
+  const joined = words.join('');
+  return songIndex().filter(e => words.every(w => e.hay.includes(w)))
+    .map(e => ({ e, r: e.t.startsWith(joined) ? 0 : e.hay.includes(joined) ? 1 : 2 }))
+    .sort((a, b) => a.r - b.r || a.e.year - b.e.year)
+    .map(x => x.e);
+}
+const wishKey = q => songWords(q).join(' ');
+
+function songCheck() {
+  const q = U.songQ || '';
+  const hits = findSongs(q);
+  let out = '';
+  if (hits && hits.length) {
+    const rows = hits.slice(0, 5).map(e => `<li class="sc-hit">
+        <span class="sc-song"><b>${esc(e.title)}</b><span>${esc(e.artist)} · ${e.year}</span></span>
+        <span class="sc-decks">${Object.keys(MARKETS).filter(m => e.decks.has(m)).map(m => `<span class="tag">${esc(MARKETS[m])}</span>`).join('')}</span>
+      </li>`).join('');
+    const more = hits.length > 5 ? `<p class="muted small">+ ${hits.length - 5} more – type more to narrow it down.</p>` : '';
+    out = `<ul class="sc-list">${rows}</ul>${more}${wishBox(q, 'Not the one you mean?')}`;
+  } else if (hits) {
+    out = `<p class="sc-none"><b>Not in Beatline yet.</b></p>${wishBox(q, '')}`;
+  }
+  return `<section class="song-check">
+    <label class="lbl" for="song-q">Is my song in Beatline?</label>
+    <input id="song-q" class="song-q" type="search" data-bind="songq" value="${esc(q)}" maxlength="120" placeholder="Song title or artist …" autocomplete="off" spellcheck="false" enterkeyhint="search">
+    ${out}
+  </section>`;
+}
+function wishBox(q, lead) {
+  if (U.songSent.has(wishKey(q))) return `<p class="sc-wish sent">✓ Thanks! Your wish is on our list.</p>`;
+  return `<p class="sc-wish">${lead ? esc(lead) + ' ' : ''}<button class="small" data-act="suggest-song" ${U.songBusy ? 'disabled' : ''}>${U.songBusy ? 'Sending …' : `Suggest “${esc(q.trim())}”`}</button></p>`;
+}
+// Wunsch über den MQTT-Broker an uns Devs; eine GitHub Action schreibt ihn in SONGWUENSCHE.md
+function suggestSong() {
+  const q = (U.songQ || '').replace(/\s+/g, ' ').trim().slice(0, 120), key = wishKey(q);
+  if (U.songBusy || key.length < 3 || U.songSent.has(key)) return;
+  if (U.songSent.size >= 10) { toast('That is enough wishes for now – thanks!'); return; }
+  U.songBusy = true;
+  render();
+  NET.wish(q)
+    .then(() => { U.songSent.add(key); })
+    .catch(e => toast(e.message, 'error'))
+    .finally(() => { U.songBusy = false; render(); });
 }
 
 // Wer über einen Einladungslink kommt, sieht nur sein Profil und „Join room“
@@ -1518,7 +1636,7 @@ function idleTurntable() {
 const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB' };
 const MARKET_INFO = {
   ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
-  DE: 'Hits from the German charts since 1976 – from Schlager and Neue Deutsche Welle to Deutschrap.',
+  DE: 'German-language hits since 1976 – from Schlager and Neue Deutsche Welle to Deutschpop and Deutschrap.',
   US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
   ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
   HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
@@ -1577,6 +1695,7 @@ function roomView() {
     ${actions}
     <p class="muted small room-sum">${settingsSummary(st)}</p>
     ${ly && !guest && location.hostname === '127.0.0.1' ? '<p class="ly-host-hint">YouTube blocks music videos on 127.0.0.1 – open this page on localhost or the live site.</p>' : ''}
+    <div class="room-songs">${songCheck()}</div>
   </main>`;
 }
 
@@ -2003,9 +2122,10 @@ function playReveal(rk) {
   const g = S.game;
   if (!target || !g || !g.result) { finishReveal(rk); return; }
   stopMusic();
-  const W = Math.round(Math.min(240, innerWidth * 0.52)), H = Math.round(W * 1.58);
-  const X = (innerWidth - W) / 2, Y = Math.max(64, (innerHeight - H) / 2);
-  const at = el => { const t = el.getBoundingClientRect(); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
+  const vw = innerWidth / ZOOM, vh = innerHeight / ZOOM;
+  const W = Math.round(Math.min(240, vw * 0.52)), H = Math.round(W * 1.58);
+  const X = (vw - W) / 2, Y = Math.max(64, (vh - H) / 2);
+  const at = el => { const t = box(el); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
   const dim = document.createElement('div');
   dim.className = 'fx-dim';
   const fx = document.createElement('div');
@@ -2043,7 +2163,7 @@ function finishReveal(rk) {
 
 // Karte wandert zum Dieb hinüber
 function flyClone(el, dest) {
-  const a = el.getBoundingClientRect(), b = dest.getBoundingClientRect();
+  const a = box(el), b = box(dest);
   const w = el.offsetWidth, h = el.offsetHeight;
   const c = el.cloneNode(true);
   c.removeAttribute('data-reveal');
@@ -2106,6 +2226,7 @@ function render() {
   publishIfHost();
   sfxOnPhase();
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
+  fitZoom();
   let view;
   if (NET.role === 'guest' && !U.netReady) view = connectingView();
   else if (NET.role === 'local' && U.joinCode) view = joinView();
@@ -2132,6 +2253,7 @@ function render() {
 
 // ---------- Start ----------
 (function init() {
+  addEventListener('resize', () => { if (!U.drag && !U.tdrag) fitZoom(); });
   const q = new URLSearchParams(location.search);
   const code = q.get('room') || q.get('raum');
   if (code && NET.role === 'local') U.joinCode = code.toUpperCase().slice(0, 5);
