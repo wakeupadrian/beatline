@@ -99,11 +99,14 @@ window.MUSIC = (() => {
   const audio = new Audio();
   audio.preload = 'auto';
   audio.loop = true; // Ausschnitt läuft in Schleife, bis aufgedeckt wird
+  // Zweiter Spieler nur für die große Karte: Der Song der laufenden Runde behält seine Stelle
+  const peek = new Audio();
   const listeners = new Set();
   const emit = () => listeners.forEach(fn => fn());
   ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'error'].forEach(ev => audio.addEventListener(ev, emit));
 
   async function play(url, fromStart) {
+    peek.pause();
     if (audio.src !== url) { audio.src = url; }
     else if (fromStart) audio.currentTime = 0;
     await audio.play();
@@ -119,7 +122,7 @@ window.MUSIC = (() => {
   });
   // Lautstärke mit kurzem Absenken, solange ein Klang spielt
   let vol = 1, duckF = 1, duckT = null, fadeT = null;
-  const apply = () => { audio.volume = Math.max(0, Math.min(1, vol * duckF)); };
+  const apply = () => { audio.volume = peek.volume = Math.max(0, Math.min(1, vol * duckF)); };
   const setVolume = v => { vol = Math.max(0, Math.min(1, v)); apply(); };
   function duck(factor, ms) {
     clearTimeout(duckT); clearInterval(fadeT);
@@ -130,8 +133,28 @@ window.MUSIC = (() => {
     }, ms);
   }
 
+  async function peekPlay(url) {
+    audio.pause();
+    if (peek.src !== url) peek.src = url;
+    await peek.play();
+  }
+  const peekStop = () => peek.pause();
+  const onPeek = fn => ['play', 'pause', 'ended'].forEach(ev => peek.addEventListener(ev, () => fn(!peek.paused && !peek.ended)));
+
+  // Zusatzinfos für die große Karte (Album, Genre, Länge, Datum), nur für diese Sitzung gemerkt
+  const infos = {};
+  function details(appleId) {
+    if (!infos[appleId]) {
+      infos[appleId] = lookup(appleId).then(x => x && {
+        name: x.trackName || '', album: x.collectionName || '', genre: x.primaryGenreName || '',
+        ms: x.trackTimeMillis || 0, date: (x.releaseDate || '').slice(0, 10),
+      }).catch(e => { delete infos[appleId]; throw e; });
+    }
+    return infos[appleId];
+  }
+
   // Song noch einmal frisch nachschlagen (nach einer Apple-Sperre)
   const forget = (artist, title) => miss.delete(artist + '|' + title);
 
-  return { resolve, forget, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
+  return { resolve, details, peekPlay, peekStop, onPeek, forget, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
 })();

@@ -653,6 +653,19 @@ const ACTIONS = {
     if (P && P.cid !== NET.cid && !(NET.role === 'local' && m.i === 0)) st.players.splice(m.i, 1);
     U.modal = null; U.draft = null;
   },
+  // Aufgedeckte Karte groß zeigen und anspielen
+  'song'(el) {
+    const id = +el.dataset.id;
+    if (!songOf(id)) return;
+    const g = S.game;
+    U.modal = { kind: 'song', id, hidden: !!g && S.screen === 'game' && HIDDEN.includes(g.phase), info: undefined };
+    opened();
+    loadSongInfo(U.modal);
+    render();   // sofort zeigen, nicht erst wenn Apple geantwortet hat
+    return peekSong(id);
+  },
+  'song-play'() { if (U.modal && U.modal.kind === 'song') return peekSong(U.modal.id); },
+  'song-pause'() { MUSIC.peekStop(); },
   'modal-close'() { U.modal = null; U.draft = null; },
   'room-settings'() { if (NET.role !== 'guest') { U.modal = { kind: 'room' }; opened(); } },
   'set-teams'(el) {
@@ -897,6 +910,7 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.tcard[data-act="song"]')) { e.preventDefault(); e.target.click(); return; }
   if (e.key === 'Escape' && (U.settingsOpen || U.modal || U.picker)) {
     if (U.picker) U.picker = null; else if (U.modal) { U.modal = null; U.draft = null; } else U.settingsOpen = false;
     render(); return;
@@ -1387,7 +1401,9 @@ function backCard(cls = '', attrs = '') {
 // Vorderseite: Cover, Jahr, Titel, Interpret
 function faceCard(id, cls = '', attrs = '', extra = '') {
   const c = card(id), u = coverOf(id);
-  return `<div class="tcard face ${cls}" ${attrs}>
+  // Antippen zeigt die Karte groß. Im laufenden Lyrics-Spiel nicht: über dem YouTube-Player darf kein Fenster liegen.
+  const open = S.screen === 'game' && S.game && S.game.mode === 'lyrics' ? '' : `data-act="song" data-id="${id}" role="button" tabindex="0"`;
+  return `<div class="tcard face ${cls}" ${attrs} ${open}>
     <div class="cover">${u ? `<img src="${esc(u)}" alt="" draggable="false">` : vinylSvg(60)}</div>
     <span class="cy ${byMonth() ? 'mo' : ''}">${dateLabel(id)}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
   </div>`;
@@ -1697,6 +1713,77 @@ function roomView() {
     ${ly && !guest && location.hostname === '127.0.0.1' ? '<p class="ly-host-hint">YouTube blocks music videos on 127.0.0.1 – open this page on localhost or the live site.</p>' : ''}
     <div class="room-songs">${songCheck()}</div>
   </main>`;
+}
+
+// ---------- Große Karte: aufgedeckten Song ansehen und anhören ----------
+// Spielt nur auf diesem Gerät. Der Song der laufenden Runde pausiert so lange und läuft danach weiter.
+async function peekSong(id) {
+  const m = U.modal;
+  try {
+    const t = await resolveSong(id);
+    if (U.modal !== m) return;   // inzwischen wieder geschlossen
+    if (!t) { toast('No preview for this song.', 'error'); return; }
+    const st = MUSIC.state();
+    if (st.playing) U.peekHeld = st.src;
+    await MUSIC.peekPlay(t.url);
+  } catch { /* Apple antwortet nicht oder der Browser blockt: dann den Play-Knopf im Fenster drücken */ }
+}
+MUSIC.onPeek(on => { if (U.peeking !== on) { U.peeking = on; softRender(); } });
+
+async function loadSongInfo(m) {
+  const appleId = songOf(m.id)[5];
+  try { m.info = appleId ? await MUSIC.details(appleId) : null; } catch { m.info = null; }
+  if (U.modal === m) render();
+}
+
+// Vor jedem Zeichnen: Fenster zu, sobald aufgedeckt wird; Fenster zu heißt auch Song aus und Rundensong weiter
+function syncPeek() {
+  const g = S.game, m = U.modal, inGame = g && S.screen === 'game';
+  if (m && m.kind === 'song') {
+    if (!(m.hidden && !(inGame && HIDDEN.includes(g.phase)))) return;
+    U.modal = null;
+  }
+  if (U.peeking) MUSIC.peekStop();
+  if (!U.peekHeld) return;
+  const held = U.peekHeld;
+  U.peekHeld = null;
+  const t = inGame && g.mode !== 'lyrics' && HIDDEN.includes(g.phase) ? curTrack(g) : null;
+  if (t && t.url === held) MUSIC.play(held, false).catch(() => {});
+}
+
+// Genaues Datum nur, wenn Apples Angabe zum Jahr und Monat im Spiel passt. Sonst wäre es oft das Datum einer
+// Neuauflage, und der 1. Januar ist bei Apple meist nur ein Platzhalter.
+function releaseLabel(id, info) {
+  const y = year(id), mo = monthOf(id);
+  const [ay, am, ad] = ((info && info.date) || '').split('-').map(Number);
+  if (ay === y && (mo ? am === mo : true) && !(am === 1 && ad === 1)) return `${ad} ${MONTHS[am - 1]} ${y}`;
+  return mo ? `${MONTHS[mo - 1]} ${y}` : String(y);
+}
+
+function songModal() {
+  const m = U.modal;
+  if (!m || m.kind !== 'song') return '';
+  const c = card(m.id), u = coverOf(m.id), i = m.info;
+  const len = i && i.ms ? `${Math.floor(i.ms / 60000)}:${String(Math.floor(i.ms / 1000) % 60).padStart(2, '0')}` : '';
+  // Gastkünstler stehen bei Apple oft nur im Titel: „… (feat. X)“
+  const ft = i && /[([](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[)\]]/i.exec(i.name);
+  const row = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
+  return `<div class="modal-back ${anim()}" data-act="modal-close"></div>
+  <div class="modal smodal ${anim()}" role="dialog" aria-label="${esc(c.t)}">
+    <button class="icon ghost sm-close" data-act="modal-close" aria-label="Close">✕</button>
+    <div class="sm-cover">${u ? `<img src="${esc(u)}" alt="">` : vinylSvg(140)}</div>
+    <div class="sm-txt">
+      <span class="sm-year">${c.y}</span>
+      <h3>${esc(c.t)}</h3>
+      <p class="sm-artist">${esc(c.a)}</p>
+      <dl>
+        ${row('Released', m.info === undefined ? '…' : releaseLabel(m.id, i))}
+        ${ft && !c.a.toLowerCase().includes(ft[1].toLowerCase()) ? row('Featuring', ft[1]) : ''}
+        ${row('Album', i && i.album)}${row('Genre', i && i.genre)}${row('Length', len)}
+      </dl>
+      <button class="primary" data-act="${U.peeking ? 'song-pause' : 'song-play'}">${U.peeking ? '❚❚ Pause' : '▶ Play'}</button>
+    </div>
+  </div>`;
 }
 
 // ---------- Fenster: Platz bearbeiten, Raumeinstellungen ----------
@@ -2208,7 +2295,7 @@ function overView() {
 }
 
 function modals() {
-  return seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
+  return songModal() + seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
 }
 
 function sfxOnPhase() {
@@ -2225,6 +2312,7 @@ function render() {
   save();
   publishIfHost();
   sfxOnPhase();
+  syncPeek();
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
   fitZoom();
   let view;
