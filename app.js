@@ -261,7 +261,7 @@ function startGame() {
     teams: st.teams, target: st.target, months: st.difficulty === 'month', deck: pool, discard: [],
     players: [], turn: 0, startPlayer: 0, startDone: 0, round: 1,
     phase: 'start', current: null, slot: null, guess: null, check: null,
-    challenges: [], timerEnd: 0, result: null, log: [], winner: null,
+    challenges: [], passed: [], timerEnd: 0, result: null, log: [], winner: null,
   };
   units.forEach(u => g.players.push({ ...u, tokens: 1, timeline: [], start: null }));
   g.players.forEach(P => { P.start = draw(g); });
@@ -333,7 +333,7 @@ function loginPlace(guess) {
   const c = card(g.current);
   g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
-  g.challenges = [];
+  g.challenges = []; g.passed = [];
   const anyone = g.players.some((P, i) => i !== g.turn && P.tokens > 0);
   if (anyone) {
     g.phase = 'tokens';
@@ -394,7 +394,7 @@ function nextTurn() {
   g.turn = (g.turn + 1) % g.players.length;
   if (g.turn === g.startPlayer) g.round++;
   g.current = draw(g);
-  g.phase = 'place'; g.slot = null; g.challenges = []; g.guess = null; g.check = null; g.result = null;
+  g.phase = 'place'; g.slot = null; g.challenges = []; g.passed = []; g.guess = null; g.check = null; g.result = null;
   resetTurnUi();
   if (g.current === null) { toast('The deck is empty – game over.', 'error'); S.screen = 'over'; return; }
   prepareTrack(g.current);
@@ -736,7 +736,12 @@ const ACTIONS = {
     }
     if (controls(p)) game('withdraw', { p });
   },
-  'reveal-now'() { game('reveal'); },
+  'token-pass'(el) {
+    const g = S.game, p = +el.dataset.p;
+    if (g.phase !== 'tokens' || !controls(p)) return;
+    if (U.pending === p) U.pending = null;
+    game('pass', { p, on: el.dataset.on === '1' });
+  },
   'next'() { game('next'); },
 
   'quit'() {
@@ -828,7 +833,9 @@ function runGame(act, d, from) {
       if (idx >= 0) { g.challenges.splice(idx, 1); g.players[d.p].tokens++; }
       return null;
     }
-    case 'reveal': if (g.phase === 'tokens') reveal(); return null;
+    case 'pass':
+      if (g.phase === 'tokens' && Number.isInteger(d.p) && d.p !== g.turn && controls(d.p, from)) passToken(d.p, !!d.on);
+      return null;
     case 'next':
       if (g.phase !== 'result') return null;
       if (g.winner !== null && g.winner !== undefined) S.screen = 'over';
@@ -836,6 +843,19 @@ function runGame(act, d, from) {
       return null;
   }
   return null;
+}
+
+// „No token“: Wer passt, will diese Runde keinen Token legen (kann es sich aber noch anders überlegen).
+// Haben alle gepasst, die noch einen Token legen könnten, und liegt keiner, wird sofort aufgedeckt.
+// Liegt schon ein Token, läuft die Zeit normal ab.
+const passed = (g, p) => (g.passed || []).includes(p);
+const mustDecide = g => g.players.map((_, i) => i).filter(i => i !== g.turn && (g.players[i].tokens > 0 || g.challenges.some(c => c.p === i)));
+function passToken(p, on) {
+  const g = S.game;
+  if (g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
+  g.passed = (g.passed || []).filter(x => x !== p);
+  if (on) g.passed.push(p);
+  if (mustDecide(g).every(i => passed(g, i))) reveal();
 }
 
 function placeToken(p, slot) {
@@ -850,6 +870,7 @@ function placeToken(p, slot) {
   if (P.tokens < 1) return null;
   P.tokens--;
   g.challenges.push({ p, slot });
+  g.passed = (g.passed || []).filter(x => x !== p);
   return null;
 }
 
@@ -1785,7 +1806,7 @@ function rulesHtml() {
     <p><b>Goal:</b> Be the first to get the set number of cards (default 10) into your timeline – your start card counts. You don't need the exact year, only whether a song is older or newer than the others.</p>
     <p><b>Start:</b> The order is drawn at random, then it goes clockwise. Everyone starts with 1 token and a face-down start card. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed and starts your timeline.</p>
     <p><b>Your turn:</b> Listen, drag the card into your timeline, type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
-    <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back.</p>
+    <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back. Don't want to place one? Tap <b>No token</b> – once everyone with a token has done that, the card is revealed right away.</p>
     <p><b>Reveal:</b> If you're right, you keep the card. If you're wrong and a token is right, its owner gets the card. Otherwise it's discarded. Placed tokens are always gone afterwards – right or wrong. Tokens can only be used for this.</p>
     <p><b>Same year</b> as a card in the timeline? Then it may go right before or after it.</p>
     <p><b>Month/Year</b> (room settings): cards show month and year, and the order has to be right down to the month. Only the same month and year may go either side. Great for rounds within one decade.</p>
@@ -1994,14 +2015,21 @@ function frontControls(g) {
     }
     case 'tokens': {
       const others = g.players.map((P, i) => i).filter(i => i !== g.turn);
-      const canAny = others.some(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
+      const free = others.filter(i => controls(i) && g.players[i].tokens > 0 && !g.challenges.some(c => c.p === i));
+      const canAny = free.some(i => !passed(g, i));
       const lying = others.some(i => controls(i) && g.challenges.some(c => c.p === i));
       let txt;
       if (U.pending !== null) txt = `<p class="hint">${esc(g.players[U.pending].name)}: tap a free gap.</p>`;
       else if (canAny) txt = `<p><b>Place a token!</b> Is ${esc(A.name)} wrong? Drag your token into the right gap.</p>`;
       else if (lying) txt = `<p><b>Your token is down.</b> Tap it to pull it back.</p>`;
+      else if (free.length) txt = `<p><b>No token this time.</b> Changed your mind? You can still place one.</p>`;
       else txt = `<p>${mine ? '<b>Logged in!</b> ' : ''}Waiting for tokens …</p>`;
-      return `<div class="foot-main">${txt}</div><button class="ghost" data-act="reveal-now">Everyone done – reveal</button>`;
+      const need = mustDecide(g);
+      const btns = free.map(i => {
+        const on = passed(g, i), who = free.length > 1 ? esc(g.players[i].name) + ': ' : '';
+        return `<button class="ghost ${on ? 'pass-on' : ''}" data-act="token-pass" data-p="${i}" data-on="${on ? 0 : 1}" aria-pressed="${on}">${who}${on ? '✓ No token' : 'No token'}</button>`;
+      }).join('');
+      return `<div class="foot-main">${txt}</div><div class="pass-box">${btns}<span class="muted small">${need.filter(i => passed(g, i)).length}/${need.length} want no token</span></div>`;
     }
     case 'start-result':
     case 'result': {
@@ -2034,7 +2062,7 @@ function tokenTray(g) {
     const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
     return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${P.color}" title="${esc(P.name)}: ${n} Token">
       <div class="tok-stack" style="--h:${Math.max(1, show)}">${stack}</div>
-      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : n + '×'}</b></div>
+      <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : g.phase === 'tokens' && passed(g, i) ? 'no token' : n + '×'}</b></div>
     </div>`;
   });
   return { html: `<aside class="tok-tray" style="--cols:${cols}">${piles.join('')}</aside>`, cols };

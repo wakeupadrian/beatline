@@ -55,7 +55,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
 - **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
 - Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
-- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. If nobody else has a token, the card is revealed right away.
+- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. Don't want to place one? Tap **No token** – once everyone else with a token has tapped it, the card is revealed without waiting for the timer. You can still change your mind until then. If somebody has placed a token, the timer runs to the end. If nobody else has a token, the card is revealed right away.
 - **Reveal:** placed right → you keep the card. Wrong, but a token is right → its owner gets the card. Otherwise it's discarded. Placed tokens are always gone.
 - Tokens can only be used for placing.
 - Same year as a card in the timeline? It may go right before or after it.

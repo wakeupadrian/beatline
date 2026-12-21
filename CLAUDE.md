@@ -76,7 +76,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 - Jeder startet mit **1 Token** und einer **verdeckten Startkarte**. Die Startkarten werden reihum gespielt: Titel + Interpret richtig = +1 Token, dann wird aufgedeckt (Phasen `start` → `start-result`).
 - **Zug** (`place`): Ausschnitt hören → verdeckte Karte in den eigenen Zeitstrahl ziehen → Titel und Interpret tippen → **Log in**.
   - Titel **und** Interpret richtig = +1 Token, egal ob die Position stimmt. Nur der aktive Spieler kann so Token verdienen. Kein Token-Limit.
-- **Token-Phase** (`tokens`, `TIMER_MS = 10_000`): Die anderen haben 10 s, um einen Token in die Lücke zu ziehen, wo der Song ihrer Meinung nach hingehört. Pro Lücke gilt: wer zuerst kommt. Hat niemand sonst Token, wird sofort aufgedeckt.
+- **Token-Phase** (`tokens`, `TIMER_MS = 10_000`): Die anderen haben 10 s, um einen Token in die Lücke zu ziehen, wo der Song ihrer Meinung nach hingehört. Pro Lücke gilt: wer zuerst kommt. Hat niemand sonst Token, wird sofort aufgedeckt. **„No token“** (`pass`, `g.passed`): Haben alle gepasst, die noch einen Token haben, wird sofort aufgedeckt. Passen lässt sich zurücknehmen; liegt ein Token, läuft die Zeit normal ab. Allein vorzeitig aufdecken kann niemand.
 - **Aufdecken** (`result`): Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst Ablagestapel. **Gelegte Token sind immer weg.** Token kann man nur zum Legen benutzen.
 - Gleiches Jahr wie eine liegende Karte → darf direkt davor oder dahinter.
 - **Schwierigkeit „Month/Year“:** Karten zeigen „Mar 2021“, sortiert wird nach Jahr + Monat, nur exakt gleicher Monat darf auf beide Seiten. Nur Songs mit bekanntem Monat kommen in den Stapel.
