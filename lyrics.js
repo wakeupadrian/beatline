@@ -326,6 +326,7 @@ window.LYR = (() => {
         events: {
           onReady: () => { YTP.ready = true; setVolume(volume); if (clipReq) startClip(); placeDock(); },
           onApiChange: noCaptions,           // Untertitel-Modul wurde geladen
+          onStateChange: e => onPlayerState(e.data),
           onError: e => onPlayerError(e.data),
         },
       });
@@ -346,6 +347,14 @@ window.LYR = (() => {
     if (!p || !p.unloadModule) return;
     try { p.setOption('captions', 'track', {}); } catch { /* Modul nicht geladen */ }
     try { p.unloadModule('captions'); } catch { /* egal */ }
+  }
+  // Nach dem Stopp ließ sich das Video durch Antippen (oder die Medientasten) weiterspielen, und man hörte die Lösung.
+  // Erlaubt ist das erst nach dem Aufdecken.
+  function onPlayerState(state) {
+    if (clipReq) return;   // Ausschnitt läuft, darum kümmert sich startClip()
+    const g = S.game, free = g && g.mode === 'lyrics' && S.screen === 'game' && g.phase === 'reveal';
+    if (state === 1 && !free) { YTP.player.pauseVideo(); return; }
+    setOnAir(state === 1);
   }
   function onPlayerError(code) {
     const g = S.game;
@@ -393,7 +402,10 @@ window.LYR = (() => {
       if (!inside) noCaptions();
       if (t < r.from - 1.5 || t > r.to + 1.5) { if (Date.now() - lastSeek > 800) { p.seekTo(r.from, true); lastSeek = Date.now(); } return; }
       if (t < r.to) { inside = true; return; }
-      if (inside) { p.pauseVideo(); clearInterval(watch); clipReq = null; setOnAir(false); if (r.onEnd) r.onEnd(); }
+      if (inside) {
+        p.pauseVideo(); clearInterval(watch); clipReq = null; setOnAir(false);
+        if (r.onEnd) { p.seekTo(r.from, true); r.onEnd(); }   // zurückspulen: selbst ein kurzes Antippen verrät dann nichts
+      }
     }, 30);
   }
   function stopClip() {
@@ -431,7 +443,7 @@ window.LYR = (() => {
     if (inGame || (isLyrics() && S.screen === 'room')) ensurePlayer();   // schon im Warteraum laden
     placeDock();
     if (!inGame) { if (clipReq) stopClip(); return; }
-    if (!g.clip) return;
+    if (!g.clip) { if (YTP.ready && YTP.player.getPlayerState() === 1) stopClip(); return; }   // nächster Song wird gemischt
     const seq = `${g.songNo}|${g.playSeq}`;
     if ((g.phase === 'listen' || g.phase === 'answer') && L.played !== seq) {
       L.played = seq;
