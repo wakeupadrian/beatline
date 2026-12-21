@@ -13,6 +13,9 @@ window.LYR = (() => {
     HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
   };
   const SYNC = window.LYRICSYNC || {};
+  // YouTube-ids mit fest ins Bild geschriebenem Liedtext (auch übersetzt). Den kann der Player nicht ausblenden,
+  // darum kommen diese Songs nicht in den Stapel, bis lyricsync.js ein anderes Video für sie hat.
+  const TEXT_IN_VIDEO = new Set(['E7sP6t1QyrI', 'JIddQ2m4oXw', 'OK_b2-w0u60', 'XtxYMmRYY7M', '5TE8g7jE6mA', 'S4Pco6jPMEM']);
   const TIMED = { answer: ANSWER_MS, buzz: BUZZ_MS, steal: STEAL_MS };
 
   // Oberflächen-Zustand dieses Geräts (nicht gespeichert, nicht verschickt)
@@ -38,7 +41,7 @@ window.LYR = (() => {
   function deckIds(market) {
     const seen = new Set(), ids = [];
     SONGS.forEach((s, i) => {
-      if (!SYNC[s[5]] || seen.has(s[5]) || !inLyDeck(market, s, i)) return;
+      if (!SYNC[s[5]] || TEXT_IN_VIDEO.has(SYNC[s[5]][0]) || seen.has(s[5]) || !inLyDeck(market, s, i)) return;
       seen.add(s[5]); ids.push(i);
     });
     return ids;
@@ -322,6 +325,7 @@ window.LYR = (() => {
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0 },
         events: {
           onReady: () => { YTP.ready = true; setVolume(volume); if (clipReq) startClip(); placeDock(); },
+          onApiChange: noCaptions,           // Untertitel-Modul wurde geladen
           onError: e => onPlayerError(e.data),
         },
       });
@@ -334,6 +338,14 @@ window.LYR = (() => {
       s.src = 'https://www.youtube.com/iframe_api';
       document.head.appendChild(s);
     }
+  }
+  // Untertitel würden die Lösung zeigen. YouTube schaltet sie je nach Konto oder Video von selbst ein
+  // und lädt sie pro Video neu, darum bei jedem Video wieder ausschalten.
+  function noCaptions() {
+    const p = YTP.player;
+    if (!p || !p.unloadModule) return;
+    try { p.setOption('captions', 'track', {}); } catch { /* Modul nicht geladen */ }
+    try { p.unloadModule('captions'); } catch { /* egal */ }
   }
   function onPlayerError(code) {
     const g = S.game;
@@ -378,6 +390,7 @@ window.LYR = (() => {
         return;
       }
       setBlocked(false);
+      if (!inside) noCaptions();
       if (t < r.from - 1.5 || t > r.to + 1.5) { if (Date.now() - lastSeek > 800) { p.seekTo(r.from, true); lastSeek = Date.now(); } return; }
       if (t < r.to) { inside = true; return; }
       if (inside) { p.pauseVideo(); clearInterval(watch); clipReq = null; setOnAir(false); if (r.onEnd) r.onEnd(); }
