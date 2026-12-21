@@ -271,6 +271,7 @@ main.game { max-width: 1240px; padding-top: 12px; container-type: inline-size; }
 .turntable.on .tt-led { background: #5dff9a; box-shadow: 0 0 8px #5dff9a; }
 .tt-ctrl { display: flex; align-items: center; gap: 8px; width: 236px; }
 .tt-ctrl button.icon { width: 28px; height: 28px; font-size: 15px; background: rgba(255,255,255,.9); color: #1d1a16; border-color: #1d1a16; }
+#tt-pause { font-size: 10px; line-height: 1; }
 .play-track { flex: 1; height: 6px; background: rgba(0,0,0,.25); border-radius: 99px; overflow: hidden; }
 #play-bar { height: 100%; background: #fff; transition: width .25s linear; }
 .tt-time { font-size: 11px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; width: 58px; white-space: nowrap; text-align: right; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
