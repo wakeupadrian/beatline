@@ -319,6 +319,9 @@ main.game { max-width: 1240px; padding-top: 12px; container-type: inline-size; }
 .front-foot { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; }
 .foot-main { flex: 1 1 380px; min-width: 0; }
 .foot-main > p { margin: 0 0 8px; }
+/* „No token“-Knöpfe in der Token-Phase */
+.pass-box { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; }
+.pass-on { border-color: var(--ok); color: var(--ok); }
 .hint { color: var(--accent-ink); font-weight: 700; }
 
 /* Karten */
