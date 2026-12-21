@@ -9,12 +9,27 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## Arbeitsregeln (vom Projektinhaber)
 
+Die Regeln gelten für Claude. „Fragen“ und „Go“ heißen immer: die Person, die gerade mit Claude arbeitet (Adrian oder Leon). Sagt sie Ja, geht es los. Mit dem jeweils anderen muss sich niemand vorher absprechen.
+
 1. **Regeländerungen erst erklären, dann bauen.** Neue oder geänderte Spielregeln zuerst kompakt beschreiben und auf ein ausdrückliches Go warten.
 2. **„Merk dir …“** heißt: nur notieren, nicht umsetzen.
 3. **Nie ungefragt committen oder pushen.** „Erst selbst testen“ heißt: lokal lassen. Push = sofort live für alle Mitspieler.
 4. Git-Identität: `wakeupadrian` mit der noreply-Adresse `wakeupadrian@users.noreply.github.com`, nie eine private Mail. Commits enden mit der Claude-Co-Author-Zeile.
 5. **Profilbilder nie reinzoomen.** Immer das größtmögliche Quadrat nehmen und auf die Person zentrieren, sodass sie komplett zu sehen ist. Breite Gruppenfotos bekommen lieber einen dunklen Rand oben und unten, als dass jemand abgeschnitten wird.
 6. Nur frei lizenzierte Bilder (z. B. Wikimedia Commons) mit Nachweis in `avatars/CREDITS.md`, oder Bilder, die der Inhaber selbst liefert.
+
+## Zusammenarbeit über GitHub-Issues
+
+Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, Inhaber des Repos) und **Leon** (`LeonHoehn`). Damit beide sehen, was neu ist, was gerade läuft und wer sich worum kümmert, läuft **jede Neuerung über ein Issue** in `wakeupadrian/beatline`.
+
+- **Neue Idee, neues Feature, Bug, Änderungswunsch:** Wenn der Nutzer Claude so etwas vorschlägt, legt Claude direkt ein Issue an, ohne extra nachzufragen. Vorher mit `gh issue list -R wakeupadrian/beatline --state all` prüfen, ob es schon eins gibt. Wenn ja, das bestehende nutzen.
+- **Inhalt:** kurzer Titel, im Text was gewünscht ist, warum, und woran man sieht, dass es fertig ist. Mehrere Ideen in einer Nachricht = mehrere Issues.
+- **Zuweisen:** Claude weist das Issue gleich der Person zu, die gerade mit Claude arbeitet (`gh issue edit <nr> --add-assignee @me`). Nennt der Nutzer jemand anderen, dann diese Person.
+- **Vor dem Bauen:** Das Issue ansehen. Ist es der anderen Person zugewiesen, nicht anfangen, sondern nachfragen. Damit kommt sich keiner in die Quere.
+- **Arbeiten:** Pro Issue ein eigener Branch vom aktuellen `main`, benannt `<stichwort>-<nr>` (z. B. `zoom-2`). Erst `git pull`, weil auch die Songwünsche-Action auf `main` committet.
+- **Abschließen:** Pull Request mit `Fixes #<nr>` im Text. Beim Merge schließt GitHub das Issue automatisch. Merge = sofort live, also nur getestet und erst, wenn die Person, die gerade mit Claude arbeitet, Ja sagt.
+- **Stand der Dinge:** Offene Issues zeigen, was ansteht und wer dran ist. Fragt der Nutzer „was steht an?“ oder „was ist neu?“, erst die Issues lesen.
+- Regel 1 gilt weiter: Bei neuen Spielregeln wird das Issue sofort angelegt, gebaut wird aber erst nach dem ausdrücklichen Go.
 
 ## Technik auf einen Blick
 
@@ -143,7 +158,7 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Seiten-Zoom: passt sich selbst an jede Bildschirmgröße an, auch auf dem iPad (#2).
 - Suchleiste „Is my song in Beatline?“ auf Startbildschirm und im Warteraum, Songwünsche landen per GitHub Action in `SONGWUENSCHE.md` (#1).
 - Deck „German charts“ nur noch deutschsprachig, 154 Songs (`german.js`, #3).
-- To-dos stehen als Issues im Repo (zuweisen, per `Fixes #n` im PR schließen).
+- To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 
