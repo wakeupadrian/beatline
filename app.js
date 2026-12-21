@@ -132,7 +132,7 @@ const U = {
 // (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Zeitstrahl). Zu niedrige Fenster (Laptop, iPad quer)
 // werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
 // aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
-const ZOOM_H = { game: 1090, room: 730, home: 600 };
+const ZOOM_H = { game: 1090, room: 900, home: 680 }; // room + home inkl. Suchleiste „Is my song in Beatline?“
 const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
 let ZOOM = 1, zoomSig = '';
 function zoomHeight() { // gleiche Reihenfolge wie in render()

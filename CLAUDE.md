@@ -128,9 +128,9 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`.
 - `node` ist auf dem Rechner nicht installiert; Python 3 und Swift schon.
 
-## Stand der Entwicklung (19.12.2026)
+## Stand der Entwicklung (21.12.2026)
 
-**Live** (alles gepusht, Stand 20.12.2026):
+**Live** (alles gepusht, Stand 21.12.2026):
 - Tisch-Design mit Plattenspieler und Covern, Token-Ablage, Drag & Drop, Sounds, Einstellungen (⚙) mit Lautstärkereglern, großzügige Erkennung, Online-Räume.
 - Startbildschirm (Online / Local / Join room + „Edit profile“), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
@@ -140,6 +140,10 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
 - Musik robust: Warten statt Hängen bei Apple-Sperre, Songs ohne Vorschau werden vorab aussortiert.
 - Explicit-Versionen: jeder Song hat seine Apple-id (6. Feld), Songs ganz ohne Apple-Vorschau entfernt.
+- Seiten-Zoom: passt sich selbst an jede Bildschirmgröße an, auch auf dem iPad (#2).
+- Suchleiste „Is my song in Beatline?“ auf Startbildschirm und im Warteraum, Songwünsche landen per GitHub Action in `SONGWUENSCHE.md` (#1).
+- Deck „German charts“ nur noch deutschsprachig, 154 Songs (`german.js`, #3).
+- To-dos stehen als Issues im Repo (zuweisen, per `Fixes #n` im PR schließen).
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 
