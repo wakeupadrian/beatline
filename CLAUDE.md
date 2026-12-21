@@ -1,6 +1,6 @@
 # Beatline – Projektdoku für Claude
 
-Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt die Karte an die richtige Stelle seines Zeitstrahls und tippt Titel und Interpret. Wer zuerst 10 Karten in richtiger Reihenfolge hat, gewinnt. Das Prinzip ist an Hitster angelehnt, Name, Regeln und Look sind eigene. Früher hieß das Spiel „Jahrgang“ (Repo `hitster`); seit 19.12.2026 heißt es **Beatline**. Der lokale Ordner heißt weiterhin `jahrgang/`.
+Musik-Zeitstrahl-Spiel im Browser mit zwei Spielmodi: **Timeline** (Hauptspiel) und **Lyrics** (seit 21.12.2026, siehe unten). Timeline: Ein 30-Sekunden-Ausschnitt läuft, man legt die Karte an die richtige Stelle seines Zeitstrahls und tippt Titel und Interpret. Wer zuerst 10 Karten in richtiger Reihenfolge hat, gewinnt. Das Prinzip ist an Hitster angelehnt, Name, Regeln und Look sind eigene. Früher hieß das Spiel „Jahrgang“ (Repo `hitster`); seit 19.12.2026 heißt es **Beatline**. Der lokale Ordner heißt weiterhin `jahrgang/`.
 
 - **Live:** https://wakeupadrian.github.io/beatline/ (GitHub Pages, Branch `main`, Ordner-Root). Die alte Adresse `/hitster/` funktioniert nicht mehr.
 - **Repo:** https://github.com/wakeupadrian/beatline (öffentlich)
@@ -33,12 +33,14 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 | Datei | Inhalt |
 |---|---|
-| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → match → sfx → music → mqtt (CDN) → avatars → net → app |
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
 | `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `hiphop.js` | Deck „Hiphop & RnB“: `HIPHOP_FROM_PLAYLIST` (Apple-ids von 984 Songs aus `playlist.js`, nicht doppelt gespeichert) + 442 eigene Songs mit Charts-Feld `"H"`. Zusammen 1.425 Karten (eine Apple-id steht in `playlist.js` doppelt, zählt einmal) |
 | `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
+| `lyrics.js` | `window.LYR`: kompletter Lyrics-Modus (Regeln, Host-Logik, YouTube-Player, Antwortprüfung, Ansichten, Raumeinstellungen). Wird vor `app.js` geladen und benutzt dessen Globals erst zur Laufzeit |
+| `lyricsync.js` | `window.LYRICSYNC`: pro Apple-id `[YouTube-id, LRCLIB-id, [[Start, Stopp, Zeile, Wörter, Prüfsumme], …]]`. Keine Lyrics |
 | `music.js` | `window.MUSIC`: sucht Ausschnitt + Cover bei Apple, Cache in localStorage |
 | `sfx.js` | Einlogg-Sound (Arcade) und Timer-Piepen per WebAudio, senkt den Song kurz ab (Ducking) |
 | `net.js` | `window.NET`: Online-Räume über MQTT |
@@ -61,6 +63,20 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - **Schwierigkeit „Month/Year“:** Karten zeigen „Mar 2021“, sortiert wird nach Jahr + Monat, nur exakt gleicher Monat darf auf beide Seiten. Nur Songs mit bekanntem Monat kommen in den Stapel.
 - **Sieg:** zuerst `target` Karten (Standard 10, Startkarte zählt).
 - **Erkennung** (`match.js`): Groß/klein, Akzente, Satzzeichen, „The“ und Klammerzusätze egal; Tippfehler je nach Länge (bis 4 Buchstaben bei langen Namen), Lautähnlichkeit; beim Titel reicht der Anfang oder ein großer Teil; beim Interpreten Vor- oder Nachname bzw. einer der Featured-Artists. Wörter bis 4 Buchstaben müssen exakt sein.
+
+## Lyrics-Modus (`lyrics.js`)
+
+Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen und eigener Spielansicht; Design, Profile, Plätze und Räume kommen aus `app.js`.
+
+- **Regeln:** nur online, 2–8 Spieler, jeder am eigenen Gerät (im Warteraum keine Plätze ohne Gerät), keine Teams. Jeder hat `lives` Leben (Standard 3), Karten werden nur gesammelt (`P.cards`). Reihum: Ausschnitt hören (währenddessen ist die Zeile verdeckt, nur ein Equalizer; letzte Zeile und Lücken erscheinen erst, wenn der Song stoppt) → 20 s (`ANSWER_MS`) die fehlenden Wörter tippen, einmal „Listen again“ (verlängert die Zeit um die Ausschnittlänge). Richtig = Karte. Falsch/Zeit um = −1 Leben, dann 5 s Buzzer (`BUZZ_MS`) für alle Lebenden, die bei diesem Song noch nicht falsch lagen; wer zuerst buzzert, hat 15 s (`STEAL_MS`). Richtig = Karte, falsch = −1 Leben und neue Buzzer-Runde. Keiner mehr übrig = Karte weg. 0 Leben = raus (`P.out`). Sieg: zuerst `target` Karten oder als Letzter am Leben.
+- **Einstellungen:** `S.settings.mode = 'timeline' | 'lyrics'`, `S.settings.ly = { market: 'US'|'HIPHOP', target, lives, from, to, customYears }`. Nur die Decks „US charts“ und „Hiphop & RnB“ (Inhaber-Entscheidung 21.12.2026, die Playlist bewusst nicht). Ohne `customYears` gilt immer der volle Jahresbereich der Songs mit Lyrics-Daten.
+- **Phasen** (`g.mode === 'lyrics'`): `load` (Host holt Lyrics) → `listen` → `answer` → ggf. `buzz` ⇄ `steal` → `reveal`. `phaseKey` ist hier `songNo|turn|step|phase` (`LYR.keyOf`), `step` zählt jeden Phasenwechsel. Aktionen: `ly-heard` (Gerät des Spielers am Zug meldet „Ausschnitt fertig“; Fallback nach Ausschnitt + 30 s für Werbung), `ly-replay`, `ly-submit`, `ly-buzz`, `ly-skip` (Video spielt beim Spieler am Zug nicht → anderer Song, kein Leben weg), `ly-next`. Abläufe der Zeit prüft nur der Host (`hostTick`).
+- **Lyrics zur Laufzeit:** Der Host lädt `https://lrclib.net/api/get/<LRCLIB-id>`, nimmt zufällig eine der bis zu 3 Stellen und prüft per SHA-1-Prüfsumme (erste 6 Hex-Zeichen der fehlenden Wörter), dass die Lyrics noch dieselben sind; sonst nächste Stelle/Karte. `publicGame()` schickt Gästen nur `prev` (letzte Zeile) und `n` (Anzahl Lücken), die Lösung erst in `reveal`; die aktuelle Karte ist bis dahin `-1`. Lyrics nie ins Repo schreiben (Urheberrecht).
+- **YouTube-Player:** ein IFrame-Player pro Gerät in `#yt-dock` direkt im `<body>` (nicht in `#app`, sonst lädt jedes `render()` ihn neu), per `placeDock()` über den Bildschirm `#ly-screen` eines gezeichneten Retro-Fernsehers (`tv()` in `lyrics.js`, `.tv-*` in `style.css`) gelegt. Antenne, Knöpfe und „On air“-Lämpchen sind Deko; das Lämpchen leuchtet, solange auf dem Gerät Ton läuft (`setOnAir`), beim Mischen (`load`) zeigt der Bildschirm Rauschen und der Player liegt beiseite. YouTube-Regeln: Player immer sichtbar, mindestens 200 × 200 px (Bildschirm 268×200, Handy 236×200) und nie etwas darüberlegen – darum gibt es keinen Nur-Ton-Modus. Die Plätze sitzen im Lyrics-Modus weiter außen (`seatPos(k, n, 150)`).
+- **Layout:** Die Spielansicht passt ohne Scrollen auf eine Bildschirmhöhe (`main.game.ly` = `100dvh − --top-h`, die Kopfzeilenhöhe setzt `placeDock()`); der Tisch nimmt den Rest, das Feld unten ist kompakt: links die aufgedeckte Karte (nur in `reveal`), Mitte Zeile + Eingabe, rechts der **Buzzer**. Der Buzzer ist immer da (`buzzer()`): grau und gesperrt, solange man nicht darf (mit kurzem Grund darunter), rot und pulsierend in der Buzzer-Phase für alle, die dürfen, „BUZZED“ gedrückt für den, der zuerst war. Spiel-Log über den Knopf „Log“ oben rechts im Feld. Auf dem Handy (≤ 760 px) wächst die Seite normal, passt aber ebenfalls auf eine Höhe. Gestoppt wird nach Songzeit (`getCurrentTime`), nicht nach Uhrzeit – Werbung verschiebt nichts. Blockiert der Browser den Ton (iPhone), blinkt das Lämpchen gelb und im Feld unten steht „No sound? Tap the TV screen once.“ Lautstärke = Song-Regler.
+- **Wichtig:** YouTube sperrt Musikvideos auf `127.0.0.1` (Fehler 150), auf `localhost` und der Live-Seite gehen sie. Die Seite zeigt dann einen Hinweis.
+- **Daten erzeugen** (`lyricsync.js`): pro Song synchronisierte Lyrics bei LRCLIB suchen (Titel + erster Interpret), dann ein YouTube-Video, dessen Länge auf ±1 s zur LRCLIB-Version passt (bevorzugt „Provided to YouTube“/„- Topic“-Audio, ohne Live/Remix/Lyric-Videos usw.). So stimmen die Zeitstempel ohne Abgleich. Stellen: Zeilen mit 3–6 Wörtern (bei längeren die ersten 5), nicht zu nah am Anfang/Ende, keine Füllwörter-Zeilen, mindestens 20 s Abstand; eine davon bevorzugt im Refrain. Die Skripte liegen nur lokal in `tools/lyrics/` (per `.git/info/exclude` nicht im Repo): `allsongs.py`, `yt.py`, `lrc.py` + `ytmatch.py` (Chart-Songs), `pipe2.py` (Hiphop-Deck), `build_sync.py` (schreibt `lyricsync.js`).
+- **Prototyp:** `lyrics-test/` (lokal, nicht im Repo) ist die erste Testseite mit Bewertungsknöpfen pro Stelle.
 
 ## Datenformate
 
@@ -107,20 +123,20 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## localStorage-Schlüssel
 
-`jg.state.v2` (Spiel), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
+`jg.state.v2` (Spiel, inkl. `settings.mode`/`settings.ly` des Lyrics-Modus), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
 
 ## Testen
 
 - Es gibt keine automatischen Tests. Im Browser testen und auf Konsolenfehler achten.
 - Der Inhaber spielt selbst auf `127.0.0.1:8765`. Zum Testen lieber `http://localhost:8765/` nehmen (eigener localStorage, sein Spielstand bleibt unberührt).
-- Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`.
+- Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`. Für den Lyrics-Modus beide auf `localhost` mit verschiedenen Ports (z. B. 8767 und 8768), weil YouTube auf `127.0.0.1` blockt.
 - `node` ist auf dem Rechner nicht installiert; Python 3 und Swift schon.
 
-## Stand der Entwicklung (19.12.2026)
+## Stand der Entwicklung (21.12.2026)
 
-**Live** (alles gepusht, Stand 20.12.2026):
+**Live** (alles gepusht, Stand 21.12.2026):
 - Tisch-Design mit Plattenspieler und Covern, Token-Ablage, Drag & Drop, Sounds, Einstellungen (⚙) mit Lautstärkereglern, großzügige Erkennung, Online-Räume.
-- Startbildschirm (Online / Local / Join room + „Edit profile“), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
+- Startbildschirm (Create room / Join room + „Edit profile“; der Button „Local“ wurde am 21.12.2026 entfernt, `go-local` ist ohne Knopf), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
@@ -128,6 +144,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 - Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
 - Musik robust: Warten statt Hängen bei Apple-Sperre, Songs ohne Vorschau werden vorab aussortiert.
 - Explicit-Versionen: jeder Song hat seine Apple-id (6. Feld), Songs ganz ohne Apple-Vorschau entfernt.
+- **Lyrics-Modus** (live seit 21.12.2026): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (363 von 364 Songs spielbar) und Hiphop & RnB (Datensuche lief beim Push noch, 375 von 1.425 spielbar – `lyricsync.js` nach Abschluss neu bauen). Startbildschirm ohne „Local“.
+
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 
