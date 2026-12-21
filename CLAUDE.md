@@ -9,6 +9,8 @@ Musik-Zeitstrahl-Spiel im Browser: Ein 30-Sekunden-Ausschnitt läuft, man legt d
 
 ## Arbeitsregeln (vom Projektinhaber)
 
+Die Regeln gelten für Claude. „Fragen“ und „Go“ heißen immer: die Person, die gerade mit Claude arbeitet (Adrian oder Leon). Sagt sie Ja, geht es los. Mit dem jeweils anderen muss sich niemand vorher absprechen.
+
 1. **Regeländerungen erst erklären, dann bauen.** Neue oder geänderte Spielregeln zuerst kompakt beschreiben und auf ein ausdrückliches Go warten.
 2. **„Merk dir …“** heißt: nur notieren, nicht umsetzen.
 3. **Nie ungefragt committen oder pushen.** „Erst selbst testen“ heißt: lokal lassen. Push = sofort live für alle Mitspieler.
@@ -25,7 +27,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 - **Zuweisen:** Claude weist das Issue gleich der Person zu, die gerade mit Claude arbeitet (`gh issue edit <nr> --add-assignee @me`). Nennt der Nutzer jemand anderen, dann diese Person.
 - **Vor dem Bauen:** Das Issue ansehen. Ist es der anderen Person zugewiesen, nicht anfangen, sondern nachfragen. Damit kommt sich keiner in die Quere.
 - **Arbeiten:** Pro Issue ein eigener Branch vom aktuellen `main`, benannt `<stichwort>-<nr>` (z. B. `zoom-2`). Erst `git pull`, weil auch die Songwünsche-Action auf `main` committet.
-- **Abschließen:** Pull Request mit `Fixes #<nr>` im Text. Beim Merge schließt GitHub das Issue automatisch. Merge = sofort live, also nur getestet und nach Absprache mergen.
+- **Abschließen:** Pull Request mit `Fixes #<nr>` im Text. Beim Merge schließt GitHub das Issue automatisch. Merge = sofort live, also nur getestet und erst, wenn die Person, die gerade mit Claude arbeitet, Ja sagt.
 - **Stand der Dinge:** Offene Issues zeigen, was ansteht und wer dran ist. Fragt der Nutzer „was steht an?“ oder „was ist neu?“, erst die Issues lesen.
 - Regel 1 gilt weiter: Bei neuen Spielregeln wird das Issue sofort angelegt, gebaut wird aber erst nach dem ausdrücklichen Go.
 
