@@ -530,11 +530,7 @@ window.LYR = (() => {
   function table(g) {
     const n = g.players.length;
     return `<section class="table ly-table">
-      <div class="felt"><div class="ring-wrap"><svg class="ring" viewBox="0 0 100 100" style="--rot:${U.ringRot}deg" aria-hidden="true">
-        <defs><marker id="ring-head" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="2.6" markerHeight="2.6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
-        <path d="M78.3 16.3A44 44 0 0 0 23.6 14.9" marker-end="url(#ring-head)"/>
-        <path d="M21.7 83.7A44 44 0 0 0 76.4 85.1" marker-end="url(#ring-head)"/>
-      </svg></div></div>
+      <div class="felt"></div>
       <div class="seats">${g.players.map((P, i) => seat(g, i, seatK(g, i))).join('')}</div>
       <div class="center">
         <div class="pile"><div class="pile-stack">${backCard()}${backCard()}${backCard()}</div><div class="pile-n">${deckCount(g)} in the deck</div></div>
@@ -730,12 +726,9 @@ window.LYR = (() => {
     : '';
 
   function homeMain() {
-    return `<h1>Hear it.<br>Finish the line.</h1>
-      <p class="home-lead">The song stops right before a line – type the missing words. Miss it and the others can buzz in and steal the card. Wrong answers cost a life. First to ${settings().target} cards wins – or the last one standing.</p>
-      ${LOCALHOST_HINT()}
-      <div class="home-modes one">
-        <button class="mode-btn primary" data-act="go-online"><b>Create room</b><span>Online · everyone on their own device</span></button>
-      </div>`;
+    return `<h1><span>The song stops.</span> <span>You finish the line.</span></h1>
+      <p class="home-lead">Hear the hook, then type the missing words. Miss it and everyone else can buzz in and steal your card. First to ${settings().target} cards wins, or the last one standing.</p>
+      ${LOCALHOST_HINT()}`;
   }
 
   function rulesHtml() {
@@ -777,7 +770,7 @@ window.LYR = (() => {
 
   // Aktionen (werden in app.js in ACTIONS eingehängt)
   const actions = {
-    'set-mode'(el) { S.settings.mode = el.dataset.v === 'lyrics' ? 'lyrics' : 'timeline'; U.rulesOpen = false; },
+    'set-mode'(el) { S.settings.mode = el.dataset.v === 'lyrics' ? 'lyrics' : 'timeline'; },
     'ly-market'(el) {
       const ly = settings();
       if (!DECKS[el.dataset.v] || ly.market === el.dataset.v) return;

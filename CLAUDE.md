@@ -41,6 +41,14 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 - **Seiten-Zoom** (`fitZoom()` in `app.js`): Die Seite skaliert sich per CSS-`zoom` auf `<html>` selbst aufs Fenster, damit niemand Cmd +/– braucht (geht auf dem iPad nicht). Jede Ansicht hat eine Zielhöhe (`ZOOM_H`); Fenster bis 760 px Breite (Handy hochkant) bleiben ohne Zoom. Folgen für neuen Code:
   - In `style.css` keine `vh`/`vw`, sondern `calc(var(--vh, 1vh) * N)` bzw. `--vw`.
   - In JS Maße über `box(el)` statt `getBoundingClientRect()` und `ptX(e)`/`ptY(e)` statt `clientX`/`clientY`, sonst sitzen gezogene Karten neben dem Finger.
+- **Design** (#26, „Klavierlack, Messing, Streifen“): Farben, Schriften und Materialien stehen als Variablen oben in `style.css`. Dunkel ist der Standard, hell nur nach Umschalten (`jg.theme`). Tisch, Plattenspieler, Fernseher und Karten sehen in beiden Modi gleich aus (`--sleeve`, `--cream`, `--brass`, `--gold`).
+  - Schriften: Bodoni Moda (Überschriften, Jahre) und Figtree (alles andere) von Google Fonts, Link in `index.html`.
+  - Karten sind schlichte Karten im Format 1:1,6 (Inhaber-Entscheidung: keine herausschauende Schallplatte); die Rückseite ist `BACK_ART` in `app.js`.
+  - Startbildschirm: Der Streifen schließt bündig mit dem rechten und unteren Fensterrand ab und darf dort nicht abgeschnitten sein (`.hs-in`), der Text liegt links am Rand (`--hx`), auf breiten Fenstern wächst die Überschrift mit (`--wide`). Am Handy läuft der Streifen unter dem Text aus dem Bild.
+  - Plattenspieler (`deckHtml()`): alle Maße hängen an `--u`, zum Verkleinern nur `--u` ändern.
+  - Logo „das b“ (`LOGO` in `app.js`, gleiche Form im Favicon in `index.html`): Der Streifen legt sich um eine Platte. Änderungen immer an beiden Stellen.
+  - Zeichen kommen als SVG aus `ICONS`/`volIcon()`, keine Emojis.
+  - Die Klasse `narrow` auf `<html>` (setzt `fitZoom()`, Seitenbreite nach Zoom unter 1100 px) schaltet den Startbildschirm auf „Platte unter dem Text“, weil Media Queries den Zoom nicht kennen.
 - **Cache-Busting:** In `index.html` hängt an jedem Script/CSS `?v=<Zeitstempel>`. Nach jeder Änderung hochzählen, sonst sehen Spieler (und GitHub Pages) alte Dateien:
   ```bash
   v=$(date +%s) && sed -i '' -E "s/\?v=[0-9]+/?v=$v/g" index.html
@@ -65,6 +73,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 | `net.js` | `window.NET`: Online-Räume über MQTT |
 | `avatars.js` | `window.AVATARS`: Profilbild-Pool |
 | `avatars/` | 256×256-JPGs + `CREDITS.md` (Lizenznachweise, muss bleiben) |
+| `preview.jpg` | Vorschaubild für geteilte Links (1200×630, `og:image` in `index.html`). Nach einer Änderung dort `preview.jpg?v=` hochzählen, sonst zeigen WhatsApp & Co. das alte |
 | `style.css` | Design inkl. Dark Mode (`[data-theme=dark]`) |
 | `ANLEITUNG.md` | Spieleranleitung (englisch) |
 | `Beatline starten.command` | Startet den lokalen Server auf Port 8765 |
@@ -124,7 +133,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
     - `market` ist das Deck. Anzeigenamen stehen in `MARKETS`, Beschreibungen in `MARKET_INFO`.
   - `S.game`: `{ teams, target, months, deck, discard, players: [{name, avatar, members, color, tokens, timeline, start, cid, crew?, cids?}], turn, startPlayer, startDone, round, phase, current, slot, guess, check, challenges: [{p, slot}], timerEnd, result, log, winner }`
 - **`U`** = reiner Oberflächenzustand (Modals, Drag, Animationen, Track-Cache), wird nicht gespeichert.
-- **Rendern:** `render()` baut die ganze Seite per `innerHTML` neu. Fokus und Textauswahl werden über Element-ids wiederhergestellt. Reihenfolge der Ansichten: Gast verbindet sich → `connectingView`, Einladungslink → `joinView`, `game` → `gameView`, `over` → `overView`, `room`/online → `roomView`, sonst `homeView`. Darüber `modals()` (Platz bearbeiten, Raumeinstellungen, Bildauswahl, Toast).
+- **Rendern:** `render()` baut die ganze Seite per `innerHTML` neu. Fokus und Textauswahl werden über Element-ids wiederhergestellt. Reihenfolge der Ansichten: Gast verbindet sich → `connectingView`, Einladungslink → `joinView`, `game` → `gameView`, `over` → `overView`, `room`/online → `roomView`, sonst `homeView`. Darüber `modals()` (eigenes Profil und Spielregeln: `homeModals()`, Platz bearbeiten, Raumeinstellungen, Bildauswahl, Toast). Wer ohne Namen „Create room“ oder „Join“ tippt, bekommt über `askName()` erst das Profilfenster und macht danach dort weiter.
 - **Klicks:** Event-Delegation über `data-act="…"` → Objekt `ACTIONS`. Eingabefelder über `data-bind`. Aktionen in `HOST_ONLY` darf online nur der Host.
 - **Spielzüge:** `game(act, data)` → lokal/Host führt `runGame()` aus, Gast schickt per `NET.sendAction` an den Host. Jede Aktion trägt `key = phaseKey(g)`; veraltete Aktionen (jemand war schneller) werden ignoriert. `controls(p, from)` prüft, ob ein Gerät für Spieler `p` handeln darf.
 - **Reihenfolge-Logik:** `when(id)` liefert den Sortierwert (Jahr bzw. Jahr·12+Monat im Monatsmodus), `slotValid()`, `insertSorted()`, `dateLabel(id)` für die Kartenbeschriftung.
@@ -163,11 +172,11 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`. Für den Lyrics-Modus beide auf `localhost` mit verschiedenen Ports (z. B. 8767 und 8768), weil YouTube auf `127.0.0.1` blockt.
 - `node` ist auf dem Rechner nicht installiert; Python 3 und Swift schon.
 
-## Stand der Entwicklung (21.12.2026)
+## Stand der Entwicklung (22.12.2026)
 
-**Live** (alles gepusht, Stand 21.12.2026):
+**Live** (alles gepusht, Stand 22.12.2026):
 - Tisch-Design mit Plattenspieler und Covern, Token-Ablage, Drag & Drop, Sounds, Einstellungen (⚙) mit Lautstärkereglern, großzügige Erkennung, Online-Räume.
-- Startbildschirm (Create room / Join room + „Edit profile“; der Button „Local“ wurde am 21.12.2026 entfernt, `go-local` ist ohne Knopf), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
+- Startbildschirm (Create room / Join room; der Button „Local“ wurde am 21.12.2026 entfernt, `go-local` ist ohne Knopf), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
@@ -183,6 +192,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Pause-Knopf am Plattenspieler (#8), aufgedeckte Karten antippen zeigt sie groß und spielt sie an (#10).
 - Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16), nur Hook-Zeilen (#17).
 - Beide Modi: Startspieler wird am Tisch ausgelost (#22), „Next“ nur für den nächsten Spieler oder den Host (#21).
+- Neues Design auf allen Seiten (#26): dunkel als Standard, Logo „das b“, Profil als Knopf oben rechts, Vorschaubild für geteilte Links (`preview.jpg`).
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
