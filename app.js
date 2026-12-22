@@ -16,7 +16,7 @@ const byMonth = () => !!(S.game && S.game.months);
 const when = id => (byMonth() ? year(id) * 12 + Math.max(monthOf(id), 1) - 1 : year(id));
 const dateLabel = id => (byMonth() && monthOf(id) ? `${MONTHS[monthOf(id) - 1]} ${year(id)}` : String(year(id)));
 
-const COLORS = ['#e4572e', '#17a398', '#e8b10c', '#5c9e31', '#7d5cf0', '#e0559b', '#2e7fd6', '#c8742a'];
+const COLORS = ['#c9452b', '#2f8f86', '#d9a441', '#7a9140', '#8a6cc4', '#c25f8a', '#4a86b8', '#b06f3c'];
 const TIMER_MS = 10_000;
 // Team-Modus: höchstens 4 Teams mit festen Farben. Im Warteraum sitzt jeder einzeln (p.team = 0..3),
 // beim Start werden die Spieler eines Teams zu einem Platz mit gemeinsamem Zeitstrahl zusammengefasst.
@@ -94,7 +94,6 @@ localStorage.removeItem('jg.state.v1');
 // Nur für die Oberfläche, wird nicht gespeichert
 const U = {
   pending: null,        // Spieler-Index, der gerade seinen Token legen will
-  rulesOpen: false,
   toast: null,
   track: {},            // cardId -> 'loading' | {url} | null
   dead: new Set(),      // Karten ohne Apple-Vorschau (diese Sitzung) – werden aussortiert
@@ -121,7 +120,6 @@ const U = {
   revealRun: null,
   booted: false,
   turnSig: null, lastTurn: null, lastN: 0, turnAnim: null,
-  ringRot: 0, ringFrom: 0,
   songQ: '',            // Suchleiste „Is my song in Beatline?“
   songSent: new Set(),  // schon geschickte Songwünsche (diese Sitzung)
   songBusy: false,
@@ -129,10 +127,10 @@ const U = {
 
 // ---------- Seiten-Zoom ----------
 // Statt Cmd +/– passt sich die Seite selbst ans Fenster an: Jede Ansicht braucht etwa ZOOM_H px Höhe
-// (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Zeitstrahl). Zu niedrige Fenster (Laptop, iPad quer)
+// (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Eingabefelder). Zu niedrige Fenster (Laptop, iPad quer)
 // werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
 // aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
-const ZOOM_H = { game: 1090, lyrics: 760, room: 900, home: 680 }; // room + home inkl. Suchleiste „Is my song in Beatline?“; lyrics = Lyrics-Spielansicht (füllt das Fenster selbst)
+const ZOOM_H = { game: 970, lyrics: 760, room: 900, home: 860 }; // room + home inkl. Suchleiste „Is my song in Beatline?“; lyrics = Lyrics-Spielansicht (füllt das Fenster selbst)
 const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
 let ZOOM = 1, zoomSig = '';
 function zoomHeight() { // gleiche Reihenfolge wie in render()
@@ -144,8 +142,8 @@ function zoomHeight() { // gleiche Reihenfolge wie in render()
 }
 function fitZoom() {
   const w = innerWidth, h = innerHeight; // Bildschirm-px, hängen nicht vom CSS-Zoom ab
-  let z = w <= ZOOM_PHONE ? 1 : Math.min(h / zoomHeight(), Math.max(1, w / ZOOM_W));
-  z = Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)) * 100) / 100;
+  let z = w <= ZOOM_PHONE ? 1 : Math.min(h / zoomHeight(), Math.max(zoomHeight() === ZOOM_H.home && w >= 1100 ? 0 : 1, w / ZOOM_W));   // Startbildschirm quer: Text und Platte brauchen immer 1280 px nebeneinander
+  z = Math.floor(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)) * 100 + 1e-6) / 100;   // abrunden, sonst ragt die Seite ein paar px aus dem Fenster
   const sig = `${z}|${w}|${h}`;
   if (sig === zoomSig) return;
   zoomSig = sig;
@@ -155,6 +153,7 @@ function fitZoom() {
   // vh/vw würden mitgezoomt; style.css rechnet darum mit diesen Werten
   root.setProperty('--vh', (h / z / 100) + 'px');
   root.setProperty('--vw', (w / z / 100) + 'px');
+  document.documentElement.classList.toggle('narrow', w / z < 1100);   // Startbildschirm: Platte unter statt neben dem Text
 }
 // getBoundingClientRect und clientX liefern Bildschirm-px. Die Spiel-Logik rechnet in CSS-px der Seite,
 // darum durch den Zoom teilen (bei ZOOM = 1 ändert sich nichts).
@@ -585,13 +584,22 @@ let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); retur
 MUSIC.setVolume(volume);
 SFX.onDuck((f, ms) => { MUSIC.duck(f, ms); LYR.duck(f, ms); });
 
-const volIcon = pct => pct === 0 ? '🔇' : pct < 40 ? '🔈' : pct < 75 ? '🔉' : '🔊';
+// Zeichen als SVG statt Emojis: sehen auf jedem Gerät gleich aus und übernehmen die Textfarbe
+const icon = (d, size = 18) => `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  settings: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  sun: icon('<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>'),
+  moon: icon('<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'),
+  pencil: icon('<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/>'),
+  search: icon('<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/>', 20),
+};
+const SPEAKER = '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>';
+const volIcon = pct => icon(SPEAKER + (pct === 0 ? '<path d="m16 9.5 5 5M21 9.5l-5 5"/>' : pct < 50 ? '<path d="M15.5 9.5a3.6 3.6 0 0 1 0 5"/>' : '<path d="M15.5 9.5a3.6 3.6 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/>'));
 
 function volumeSlider(id = 'vol') {
   const pct = Math.round(volume * 100);
-  const icon = volIcon(pct);
   return `<label class="vol" data-kind="song" title="Song volume">
-    <button type="button" class="vol-icon" data-act="mute" aria-label="Mute song">${icon}</button>
+    <button type="button" class="vol-icon" data-act="mute" aria-label="Mute song">${volIcon(pct)}</button>
     <input id="${id}" type="range" min="0" max="100" step="1" value="${pct}" data-bind="volume" style="--v:${pct}%" aria-label="Song volume">
     <span class="vol-num">${pct}</span>
   </label>`;
@@ -610,7 +618,7 @@ function setVolume(v, live) {
       const inp = el.querySelector('input'); if (inp && document.activeElement !== inp) inp.value = pct;
       if (inp) inp.style.setProperty('--v', pct + '%');
       el.querySelector('.vol-num').textContent = pct;
-      el.querySelector('.vol-icon').textContent = volIcon(pct);
+      el.querySelector('.vol-icon').innerHTML = volIcon(pct);
     });
   }
 }
@@ -630,7 +638,6 @@ MUSIC.onChange(() => {
       tt.classList.toggle('on', U.playing);
       if (U.playing) delete tt.dataset.act; else tt.dataset.act = 'play';
       tt.title = U.playing ? 'Playing on loop' : 'Play';
-      tt.querySelector('.tt-btn').textContent = U.playing ? '♪' : '▶';
       if (U.playing) tt.disabled = false;
       else if (!HIDDEN.includes(S.game.phase)) tt.disabled = true;
       const pb = $('#tt-pause');
@@ -655,7 +662,8 @@ const ACTIONS = {
   },
   'go-online'() {
     const name = PROFILE.name.trim();
-    if (!name) { toast('Enter your name first.', 'error'); setTimeout(() => $('#me-name') && $('#me-name').focus(), 0); return; }
+    if (!name) { askName('go-online'); return; }
+    U.modal = null;
     S.game = null; S.screen = 'room';
     S.settings.players = [{ name, avatar: PROFILE.avatar, cid: NET.cid }];
     fixTeams(S.settings);
@@ -664,6 +672,7 @@ const ACTIONS = {
   },
   'join-room'() { joinRoom(U.netCode); },
   'join-link'() { joinRoom(U.joinCode); },
+  'profile'() { U.modal = { kind: 'me' }; opened(); },
   'back-home'() {
     U.joinCode = null; U.modal = null;
     history.replaceState(null, '', location.pathname);
@@ -758,7 +767,7 @@ const ACTIONS = {
   },
   'set-diff'(el) { S.settings.difficulty = el.dataset.v === 'month' ? 'month' : 'year'; },
   'start'() { U.modal = null; startGame(); },
-  'toggle-rules'() { U.rulesOpen = !U.rulesOpen; },
+  'toggle-rules'() { U.modal = { kind: 'rules' }; opened(); },
   'suggest-song'() { suggestSong(); },
   'settings'() { U.settingsOpen = !U.settingsOpen; },
   'sfx-test'(el) {
@@ -843,11 +852,19 @@ const ACTIONS = {
 Object.assign(ACTIONS, LYR.actions);
 const HOST_ONLY = new Set(['ly-market', 'start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
 
+// Ohne Namen geht es nicht weiter: auf dem Startbildschirm das Profilfenster öffnen, sein Knopf macht dann mit `next` weiter
+function askName(next) {
+  if ($('#me-name')) toast('Enter your name first.', 'error');
+  else { U.modal = { kind: 'me', next }; opened(); }
+  setTimeout(() => $('#me-name') && $('#me-name').focus(), 0);
+}
+
 function joinRoom(raw) {
   const name = PROFILE.name.trim();
   const code = (raw || '').trim().toUpperCase();
-  if (!name) { toast('Enter your name first.', 'error'); setTimeout(() => $('#me-name') && $('#me-name').focus(), 0); return; }
   if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Room codes have 5 characters.', 'error'); return; }
+  if (!name) { askName('join-room'); return; }
+  U.modal = null;
   stopMusic();
   U.joinCode = null;
   history.replaceState(null, '', location.pathname);
@@ -977,7 +994,7 @@ document.addEventListener('input', e => {
     const box = el.closest('.vol');
     el.style.setProperty('--v', pct + '%');
     box.querySelector('.vol-num').textContent = pct;
-    box.querySelector('.vol-icon').textContent = volIcon(pct);
+    box.querySelector('.vol-icon').innerHTML = volIcon(pct);
   }
   else if (b === 'me-name') { PROFILE.name = el.value; saveProfile(); clearTimeout(U.nameT); U.nameT = setTimeout(() => { syncMySeat(); render(); }, 600); }
   else if (b === 'draft-name') { if (U.draft) U.draft.name = el.value; }
@@ -1004,6 +1021,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'draft-name') { ACTIONS['draft-save'](); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'me-name' && U.joinCode) { joinRoom(U.joinCode); render(); return; }
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'me-name' && U.modal && U.modal.kind === 'me') { const go = ACTIONS[U.modal.next || 'modal-close']; go(); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'netcode') { joinRoom(U.netCode); render(); return; }
   if (e.key === 'Enter' && e.target.dataset && e.target.dataset.bind === 'ly-answer') {
     const btn = document.querySelector('[data-act="ly-submit"]');
@@ -1439,7 +1457,7 @@ setInterval(() => {
 
 // ---------- Hell / Dunkel ----------
 const THEME_KEY = 'jg.theme';
-let theme = localStorage.getItem(THEME_KEY) || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+let theme = localStorage.getItem(THEME_KEY) || 'dark';   // das Design ist dunkel gedacht, hell nur auf Wunsch
 document.documentElement.dataset.theme = theme;
 ACTIONS.theme = () => {
   theme = theme === 'dark' ? 'light' : 'dark';
@@ -1489,24 +1507,27 @@ const initials = n => n.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).t
 
 function vinylSvg(size, spin) {
   return `<svg class="vinyl ${spin ? 'spin' : ''}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
-    <circle cx="50" cy="50" r="48" fill="#141414"/>
-    <circle cx="50" cy="50" r="38" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
-    <circle cx="50" cy="50" r="30" fill="none" stroke="#2c2c2c" stroke-width="1.5"/>
-    <circle cx="50" cy="50" r="18" fill="#ff6b35"/>
-    <circle cx="50" cy="50" r="3" fill="#141414"/>
-    <path d="M24 30 A32 32 0 0 1 44 19" stroke="#555" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <circle cx="50" cy="50" r="48.5" fill="#0c0b0a" stroke="#dcb46a"/>
+    <g fill="none" stroke="#2b2623" stroke-width="1.2"><circle cx="50" cy="50" r="42"/><circle cx="50" cy="50" r="36"/><circle cx="50" cy="50" r="30"/><circle cx="50" cy="50" r="24"/></g>
+    <circle cx="50" cy="50" r="18" fill="#dcb46a"/>
+    <path d="M32.6 54.5h34.8a18 18 0 0 1-1.5 4H34.1a18 18 0 0 1-1.5-4z" fill="#6b2320"/><path d="M34.8 60h30.4a18 18 0 0 1-2 2.6H36.8a18 18 0 0 1-2-2.6z" fill="#a8402a"/>
+    <circle cx="50" cy="50" r="2.6" fill="#0c0b0a"/>
+    <path d="M22 30A34 34 0 0 1 43 16.7" stroke="#f3ede1" stroke-opacity=".45" stroke-width="1.6" fill="none" stroke-linecap="round"/>
   </svg>`;
 }
 
+// Logo: Schallplatte, durch die eine Linie läuft
+// Logo „das b“: Der Streifen vom Startbildschirm legt sich um eine Platte. Gold = currentColor (hell/dunkel); dieselbe Form steckt im Favicon in index.html
+const LOGO = `<svg class="logo" viewBox="7 1 56 63" fill="none" stroke-width="4.4" aria-hidden="true"><path stroke="currentColor" d="M9.5 1V36A25.5 25.5 0 1 0 35 10.5"/><path stroke="#cc7c40" d="M15.2 1V36A19.8 19.8 0 1 0 35 16.2"/><path stroke="#a8402a" d="M20.9 1V36A14.1 14.1 0 1 0 35 21.9"/><circle cx="35" cy="36" r="5.6" stroke="currentColor" stroke-width="6.2"/></svg>`;
+
 // Rückseite – bei allen Karten gleich
-const BACK_LOGO = `<svg class="back-logo" viewBox="0 0 100 100" aria-hidden="true">
-  <circle cx="50" cy="50" r="46" fill="#0b0a09" stroke="#f4efe6" stroke-opacity=".35" stroke-width="2"/>
-  <circle cx="50" cy="50" r="35" fill="none" stroke="#f4efe6" stroke-opacity=".13" stroke-width="1.5"/>
-  <circle cx="50" cy="50" r="26" fill="none" stroke="#f4efe6" stroke-opacity=".13" stroke-width="1.5"/>
-  <circle cx="50" cy="50" r="15" fill="#ff6b35"/><circle cx="50" cy="50" r="2.5" fill="#0b0a09"/>
+const BACK_ART = `<svg class="back-art" viewBox="0 0 116 186" preserveAspectRatio="none" aria-hidden="true">
+  <rect width="116" height="186" fill="#141110"/><rect x="6" y="6" width="104" height="174" fill="none" stroke="#dcb46a" stroke-width=".9"/>
+  <g fill="none" stroke-width="2.6"><circle cx="58" cy="86" r="36" stroke="#dcb46a"/><circle cx="58" cy="86" r="31.5" stroke="#cc7c40"/><circle cx="58" cy="86" r="27" stroke="#a8402a"/><circle cx="58" cy="86" r="22.5" stroke="#7c2a25"/></g>
+  <circle cx="58" cy="86" r="7" fill="#dcb46a"/><text x="58" y="161" text-anchor="middle" font-family="Bodoni Moda, Didot, serif" font-weight="600" font-size="15" fill="#e8c989">Beatline</text>
 </svg>`;
 function backCard(cls = '', attrs = '') {
-  return `<div class="tcard back ${cls}" ${attrs}>${BACK_LOGO}<span class="back-word">Beatline</span></div>`;
+  return `<div class="tcard back ${cls}" ${attrs}>${BACK_ART}</div>`;
 }
 
 // Vorderseite: Cover, Jahr, Titel, Interpret
@@ -1523,7 +1544,7 @@ function faceCard(id, cls = '', attrs = '', extra = '') {
 const STATUS_TXT = { online: 'connected', connecting: 'connecting …', offline: 'no connection', off: 'disconnected' };
 function roomChip() {
   if (NET.role === 'local') return '';
-  return `<span class="room-chip ${NET.status}"><span class="net-dot"></span>Room ${esc(NET.room)}${NET.role === 'host' ? ' · Host' : ''}</span>`;
+  return `<span class="room-chip ${NET.status}"><span class="net-dot"></span><span class="rc-x">Room</span>${esc(NET.room)}<span class="rc-x">${NET.role === 'host' ? '· Host' : ''}</span></span>`;
 }
 
 function sfxSlider(kind, label) {
@@ -1548,15 +1569,18 @@ function settingsPop() {
   </div>`;
 }
 
+const onHome = () => NET.role === 'local' && !U.joinCode && S.screen === 'home';
 function header() {
   let btn = '';
   if (NET.role !== 'local' && S.screen !== 'game') btn = `<button class="ghost small" data-act="leave-room">Leave room</button>`;
   else if (S.screen === 'game') btn = `<button class="ghost small" data-act="${NET.role === 'guest' ? 'leave-room' : 'quit'}">${NET.role === 'guest' ? 'Leave room' : 'End game'}</button>`;
   else if (S.screen === 'room' || U.joinCode) btn = `<button class="ghost small" data-act="back-home">Back</button>`;
-  const dark = theme === 'dark';
-  return `<header class="top">
-    <div class="brand"><span class="brand-mark">${vinylSvg(28)}</span><span class="brand-name">Beatline</span><span class="brand-sub">${LYR.isLyrics() ? 'finish the line' : 'the music timeline game'}</span></div>
-    <div class="top-right">${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">⚙</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? '☀' : '☾'}</button></div>
+  const dark = theme === 'dark', home = onHome();
+  const me = home ? `<button class="link top-rules" data-act="toggle-rules">How to play</button>
+      <button class="me-chip" data-act="profile" title="Edit profile">${avatarHtml(PROFILE)}<span>${esc(PROFILE.name.trim() || 'Your name')}</span></button>` : '';
+  return `<header class="top ${home ? 'top-home' : ''}">
+    <div class="brand">${LOGO}<span class="brand-name">Beatline</span></div>
+    <div class="top-right">${me}${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">${ICONS.settings}</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? ICONS.sun : ICONS.moon}</button></div>
   </header>${settingsPop()}`;
 }
 
@@ -1592,7 +1616,7 @@ function avatarHtml(p, cls = '', color) {
 // Großes Profilbild + Name (Startbildschirm, Beitritts-Seite, Platz bearbeiten)
 function profileFields(d, nameId, nameBind, pickFor, extra = '') {
   return `<button type="button" class="pc-avatar" data-act="pick-avatar" data-for="${pickFor}" title="Change picture" aria-label="Change profile picture">
-      ${avatarHtml(d, 'xl')}<span class="pc-edit" aria-hidden="true">✎</span>
+      ${avatarHtml(d, 'xl')}<span class="pc-edit" aria-hidden="true">${ICONS.pencil}</span>
     </button>
     <label class="lbl pc-name">Name<input id="${nameId}" data-bind="${nameBind}" value="${esc(d.name || '')}" maxlength="20" placeholder="Your name" autocomplete="off" spellcheck="false"></label>
     ${extra}`;
@@ -1629,33 +1653,53 @@ function homeView() {
       <button role="tab" class="${ly ? '' : 'sel'}" data-act="set-mode" data-v="timeline" aria-selected="${!ly}">Timeline</button>
       <button role="tab" class="${ly ? 'sel' : ''}" data-act="set-mode" data-v="lyrics" aria-selected="${ly}">Lyrics<span class="new-tag">new</span></button>
     </div>`;
-  const main = ly ? LYR.homeMain() : `<h1>Listen. Guess the year.<br>Build your timeline.</h1>
-      <p class="home-lead">A song plays – drag the card to where you think it belongs on your timeline and type title and artist. First to ${S.settings.target} cards in the right order wins.</p>
-      <div class="home-modes one">
-        <button class="mode-btn primary" data-act="go-online"><b>Create room</b><span>Online · everyone on their own device</span></button>
-      </div>`;
+  const main = ly ? LYR.homeMain() : `<h1><span>Listen.</span> <span>Guess the year.</span> <span>Build your timeline.</span></h1>
+      <p class="home-lead">A song plays. Drag the card to where it belongs on your timeline, then type title and artist. First to ${S.settings.target} cards wins.</p>`;
   return `<main class="home ${ly ? 'home-ly' : ''}">
-    <section class="home-main">
       ${tabs}
       ${main}
-      <div class="join-box">
-        <span class="lbl">Join room</span>
+      <div class="home-act">
+        <button class="primary cta" data-act="go-online">Create room</button>
         <div class="join-row">
-          <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+          <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code">
           <button data-act="join-room">Join</button>
         </div>
       </div>
       ${songCheck()}
-      <section class="rules">
-        <button class="rules-toggle" data-act="toggle-rules">${U.rulesOpen ? '▾' : '▸'} How to play</button>
-        ${U.rulesOpen ? (ly ? LYR.rulesHtml() : rulesHtml()) : ''}
-      </section>
-    </section>
-    <section class="panel pcard">
-      <h2>Edit profile</h2>
+      <button class="link home-rules" data-act="toggle-rules">How to play</button>
+  </main>${homeStage()}`;
+}
+
+// Bühne des Startbildschirms: große Platte, um die der Streifen läuft. Reine Deko.
+function homeStage() {
+  const grad = (id, a, b) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1280" y2="0"><stop offset="0" stop-color="${a}"/><stop offset=".34" stop-color="${b}"/><stop offset=".68" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+  const line = (r, c, w) => `<path d="M-1400 ${450 + r}H915A${r} ${r} 0 0 0 ${915 + r} 450V-1400" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+  return `<div class="home-stage" aria-hidden="true"><div class="hs-in">
+    <svg class="hs-lines" width="1280" height="860" viewBox="0 0 1280 860"><defs>${grad('hs1', '#5c1c1a', '#7c2a25')}${grad('hs2', '#94351f', '#b84b2c')}${grad('hs3', '#b8682f', '#dc9050')}${grad('hs4', '#b08340', '#f2d79c')}</defs>
+      ${line(307, 'url(#hs1)', 34)}${line(336, 'url(#hs2)', 20)}${line(358, 'url(#hs3)', 20)}${line(380, 'url(#hs4)', 20)}${line(393.5, 'var(--stage-edge)', 3)}</svg>
+    <div class="hs-disc"><div class="hs-label" style="${phaseDelay(9000)}"><svg viewBox="0 0 200 200" width="100%" height="100%">
+      <defs><linearGradient id="hsl" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3d99f"/><stop offset="1" stop-color="#b3813a"/></linearGradient></defs>
+      <rect width="200" height="200" fill="url(#hsl)"/><circle cx="100" cy="100" r="93" fill="none" stroke="#5a3d14"/>
+      <path d="M0 121H200V130H0Z" fill="#6b2320"/><path d="M0 132H200V138H0Z" fill="#a8402a"/><path d="M0 140H200V146H0Z" fill="#cc7c40"/>
+      <text x="100" y="72" text-anchor="middle" font-family="Bodoni Moda, Didot, serif" font-weight="600" font-size="34" fill="#2a1b06">Beatline</text>
+      <text x="100" y="170" text-anchor="middle" font-family="Figtree, sans-serif" font-weight="600" font-size="13" fill="#2a1b06">${MIN_YEAR} – ${MAX_YEAR}</text>
+      <circle cx="100" cy="100" r="7" fill="#0b0a09"/></svg></div><i></i></div>
+  </div></div>`;
+}
+
+// Fenster des Startbildschirms: eigenes Profil und Spielregeln
+function homeModals() {
+  const m = U.modal;
+  if (!m || (m.kind !== 'me' && m.kind !== 'rules')) return '';
+  const back = `<div class="modal-back ${anim()}" data-act="modal-close"></div>`;
+  const close = '<button class="icon ghost" data-act="modal-close" aria-label="Close">✕</button>';
+  if (m.kind === 'rules') return `${back}<div class="modal rules-modal ${anim()}" role="dialog" aria-label="How to play">
+      <div class="set-head"><h3>How to play</h3>${close}</div>${LYR.isLyrics() ? LYR.rulesHtml() : rulesHtml()}</div>`;
+  const label = { 'go-online': 'Create room', 'join-room': 'Join room' }[m.next] || 'Done';
+  return `${back}<div class="modal pmodal ${anim()}" role="dialog" aria-label="Your profile">
+      <div class="set-head"><h3>${m.next ? 'Who are you?' : 'Your profile'}</h3>${close}</div>
       ${profileFields(PROFILE, 'me-name', 'me-name', 'me')}
-    </section>
-  </main>`;
+      <div class="modal-btns"><button class="primary" data-act="${m.next || 'modal-close'}">${label}</button></div></div>`;
 }
 
 // ---------- Song-Suche: „Is my song in Beatline?“ (Start und Warteraum) ----------
@@ -1701,9 +1745,8 @@ function songCheck() {
     out = `<p class="sc-none"><b>Not in Beatline yet.</b></p>${wishBox(q, '')}`;
   }
   return `<section class="song-check">
-    <label class="lbl" for="song-q">Is my song in Beatline?</label>
-    <input id="song-q" class="song-q" type="search" data-bind="songq" value="${esc(q)}" maxlength="120" placeholder="Song title or artist …" autocomplete="off" spellcheck="false" enterkeyhint="search">
-    ${out}
+    <label class="song-field">${ICONS.search}<input id="song-q" class="song-q" type="search" data-bind="songq" value="${esc(q)}" maxlength="120" placeholder="Is my song in Beatline?" aria-label="Is my song in Beatline? Song title or artist" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    ${out ? `<div class="sc-out">${out}</div>` : ''}
   </section>`;
 }
 function wishBox(q, lead) {
@@ -1753,11 +1796,19 @@ function roomSeatPos(k) {
 }
 
 function idleTurntable() {
-  return `<div class="turntable idle" aria-hidden="true">
-    <span class="platter"><span class="record"><span class="label"></span></span></span>
-    <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
-    <span class="tt-led"></span>
-  </div>`;
+  return `<div class="turntable idle" aria-hidden="true">${deckHtml()}<span class="tt-led"></span></div>`;
+}
+
+// Plattenspieler in Klavierlack mit goldenem Teller. Alle Maße hängen an --u in style.css.
+// cov: Cover, das nach dem Aufdecken als Plattenlabel aufliegt
+const LABEL_ART = `<svg viewBox="0 0 70 70" width="100%" height="100%" aria-hidden="true"><circle cx="35" cy="35" r="32" fill="none" stroke="#5a3d14" stroke-width=".8"/><path d="M0 43H70V47H0Z" fill="#6b2320"/><path d="M0 48H70V51H0Z" fill="#a8402a"/><path d="M0 52H70V55H0Z" fill="#cc7c40"/><text x="35" y="25" text-anchor="middle" font-family="Bodoni Moda, Didot, serif" font-weight="700" font-size="13" fill="#2a1b06">Beatline</text></svg>`;
+const ARM = `<svg class="arm" viewBox="0 0 70 180" fill="none" aria-hidden="true"><defs><linearGradient id="tube" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#9a7233"/><stop offset=".45" stop-color="#fbe6b8"/><stop offset="1" stop-color="#8d6b34"/></linearGradient></defs>
+  <circle cx="46" cy="24" r="20" fill="#0b0a09" stroke="#8a6a38"/><circle cx="46" cy="24" r="14" fill="#2b2624" stroke="#dcb46a" stroke-width=".8"/>
+  <g class="arm-move"><rect x="38" y="-9" width="16" height="19" rx="3" fill="url(#tube)"/><path d="M38 -3h16M38 1h16M38 5h16" stroke="#5a3d14"/><path d="M46 10V112Q46 128 38 140L31 152" stroke="#c99c50" stroke-width="4.5" stroke-linecap="round"/><path d="M45 12V112Q45 127 37 139" stroke="#fdeecb" stroke-width="1.2" stroke-linecap="round"/><g transform="rotate(30 27 160)"><rect x="20" y="147" width="14" height="27" rx="2.5" fill="#151210" stroke="#dcb46a" stroke-width="1.2"/><path d="M23 168h8" stroke="#dcb46a" stroke-width="1.6"/></g></g>
+  <circle cx="46" cy="24" r="7" fill="#e8c988" stroke="#5a3d14"/></svg>`;
+function deckHtml(cov = null, spin = '') {
+  return `<span class="tt-pins"></span>
+    <span class="platter"><span class="record"><span class="label" style="${spin}${cov ? `;background:url('${esc(cov)}') center/cover` : ''}">${cov ? '' : LABEL_ART}</span></span><span class="sheen"></span></span>${ARM}`;
 }
 
 const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB' };
@@ -1811,7 +1862,7 @@ function roomView() {
   return `<main class="room">
     <div class="room-top">
       ${codeBox}
-      <div class="room-title"><h1>${ly ? 'Beatline <span class="ly-word">Lyrics</span>' : 'Beatline'}</h1><p>${online ? (guest ? 'Online room' : ly ? 'Share the code – everyone joins on their own device' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
+      <div class="room-title"><h1>${ly ? 'Lyrics' : 'Timeline'}</h1><p>${online ? (guest ? 'Online room' : ly ? 'Share the code – everyone joins on their own device' : 'Online room · share the code') : 'Tap a free seat to add a player'}</p></div>
       <div class="room-box right"><span>Players</span><b>${st.players.length}/${ROOM_SEATS}</b><em>${ly ? LYR.settings().lives + ' lives' : st.teams ? teamCount(st) + ' teams' : 'Solo'}</em></div>
     </div>
     <section class="room-table">
@@ -2002,7 +2053,7 @@ function trackStatus(g) {
 
 function guessInputs(btnAct, btnLabel, disabled) {
   return `<div class="guess">
-    <label><span>Title</span><input id="guess-t" data-bind="guess-t" value="${esc(U.guess.t)}" placeholder="Song title" autocomplete="off" spellcheck="false"></label>
+    <label><span>Title</span><input id="guess-t" data-bind="guess-t" value="${esc(U.guess.t)}" placeholder="Title" autocomplete="off" spellcheck="false"></label>
     <label><span>Artist</span><input id="guess-a" data-bind="guess-a" value="${esc(U.guess.a)}" placeholder="Artist" autocomplete="off" spellcheck="false"></label>
     <button class="primary login" data-act="${btnAct}" ${disabled ? 'disabled' : ''}>${btnLabel}</button>
   </div>`;
@@ -2021,7 +2072,7 @@ function guessReview(g) {
 // --- Plätze rund um den Tisch: wer dran ist, sitzt unten vorne ---
 // Waagerecht in % der Tischbreite, senkrecht mit festem Abstand zur Mitte.
 // Plätze oben hängen nach oben weg, Plätze unten nach unten – so ragt keiner in den Plattenspieler.
-const SEAT_DY = 124;
+const SEAT_DY = 150;
 function seatPos(k, n, dy = SEAT_DY) {
   return seatAt(90 + k * 360 / n, dy);
 }
@@ -2049,7 +2100,7 @@ function seatHtml(g, i, k) {
   }).join('')}</div>`;
   const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
   return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
-    <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span>${active ? ' · their turn' : ''}</div></div></div>
+    <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span></div></div></div>
     ${fan}
   </div>`;
 }
@@ -2061,7 +2112,6 @@ function pauseBtn(enabled) {
 }
 
 function turntable(g) {
-  const A = g.players[g.turn];
   const hidden = HIDDEN.includes(g.phase);
   const t = curTrack(g);
   const ready = hidden && t && t !== 'loading';
@@ -2072,10 +2122,9 @@ function turntable(g) {
   // nach dem Aufdecken liegt das Cover als Plattenlabel auf
   const cov = !hidden && g.current !== null && g.current >= 0 ? coverOf(g.current) : null;
   return `<div class="tt-col">
-    <button class="turntable ${on ? 'on' : ''}" ${on ? '' : 'data-act="play"'} ${ready || on ? '' : 'disabled'} style="--pc:${A.color}" title="${on ? 'Playing on loop' : 'Play'}" aria-label="${on ? 'Song is playing' : 'Play song'}">
-      <span class="platter"><span class="record" style="${phaseDelay(1800)}"><span class="label" ${cov ? `style="background:url('${esc(cov)}') center/cover"` : ''}></span></span></span>
-      <span class="arm"><span class="arm-rod"></span><span class="arm-head"></span><span class="arm-base"></span></span>
-      <span class="tt-led"></span><span class="tt-btn">${on ? '♪' : '▶'}</span>
+    <button class="turntable ${on ? 'on' : ''}" ${on ? '' : 'data-act="play"'} ${ready || on ? '' : 'disabled'} title="${on ? 'Playing on loop' : 'Play'}" aria-label="${on ? 'Song is playing' : 'Play song'}">
+      ${deckHtml(cov, phaseDelay(1800))}
+      <span class="tt-led"></span><span class="tt-btn" aria-hidden="true"></span>
     </button>
     <div class="tt-ctrl">
       <button class="icon" data-act="replay" ${ready ? '' : 'disabled'} title="From the start" aria-label="Play from the start">↺</button>
@@ -2103,11 +2152,7 @@ function centerHtml(g) {
 function tableHtml(g) {
   const n = g.players.length;
   return `<section class="table">
-    <div class="felt"><div class="ring-wrap"><svg class="ring" viewBox="0 0 100 100" style="--rot:${U.ringRot}deg" aria-hidden="true">
-      <defs><marker id="ring-head" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="2.6" markerHeight="2.6" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
-      <path d="M78.3 16.3A44 44 0 0 0 23.6 14.9" marker-end="url(#ring-head)"/>
-      <path d="M21.7 83.7A44 44 0 0 0 76.4 85.1" marker-end="url(#ring-head)"/>
-    </svg></div></div>
+    <div class="felt"></div>
     <div class="seats">${g.players.map((P, i) => seatHtml(g, i, seatK(g, i))).join('')}</div>
     ${centerHtml(g)}
   </section>`;
@@ -2194,8 +2239,7 @@ function frontControls(g) {
         : `<div class="foot-main"><p><b>${esc(A.name)}</b> is guessing their start card …</p></div>`;
     case 'place': {
       if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> is placing the card – get your token ready (${secs} s).</p></div>`;
-      const hand = g.slot === null ? `<div class="hand">${backCard('hand-card draggable', `data-drag="card" title="Drag me into your timeline" style="${phaseDelay(2600)}"`)}</div>` : '';
-      return `${hand}<div class="foot-main"><p>${g.slot === null
+      return `<div class="foot-main"><p>${g.slot === null
         ? '<b>Drag the card into your timeline.</b>'
         : '<b>Good spot?</b> You can still move it.'}</p>
         ${guessInputs('login', 'Log in', g.slot === null)}</div>`;
@@ -2231,6 +2275,18 @@ function frontControls(g) {
   return '';
 }
 
+// Links neben dem Zeitstrahl liegt die verdeckte Karte. Der Platz bleibt den ganzen Zug über frei,
+// damit der Zeitstrahl beim Ablegen und Aufdecken nicht verrutscht.
+function handHtml(g) {
+  if (!['place', 'tokens', 'result'].includes(g.phase)) return '';
+  const inHand = g.phase === 'place' && g.slot === null;
+  const mine = controls(g.turn);
+  const c = !inHand ? '' : mine
+    ? backCard('hand-card draggable', `data-drag="card" title="Drag me into your timeline" style="${phaseDelay(2600)}"`)
+    : backCard('hand-card');
+  return `<div class="hand">${c}</div>`;
+}
+
 // Die Token der Gegenspieler liegen groß neben dem Zeitstrahl – von hier zieht man sie in eine Lücke
 function tokenTray(g) {
   if (!['place', 'tokens', 'result'].includes(g.phase)) return { html: '', cols: 0 };
@@ -2260,12 +2316,13 @@ function frontHtml(g) {
   const A = g.players[g.turn];
   const count = (g.phase === 'result' ? g.result.snap.length : A.timeline.length) + 2;
   const tray = tokenTray(g);
-  return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
+  return `<section class="front" style="--pc:${A.color};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
-      ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${esc(A.name)}'s timeline</div>
+      ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${NET.role !== 'local' && !A.crew && A.cid === NET.cid ? 'Your timeline' : `${esc(A.name)}'s timeline`}</div>
       <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
     </div>
     <div class="tl-row">
+      ${handHtml(g)}
       <div class="tl-col"><div class="tl-wrap">${frontTimeline(g)}</div>
       <div class="axis"><span>older</span><span>newer</span></div></div>
       ${tray.html}
@@ -2284,8 +2341,6 @@ function turnSpin(g, sig) {
       // Tisch dreht sich, bis die nächste Person unten vorne sitzt
       let s = ((U.lastTurn - turn) % n + n) % n;
       if (s > n / 2) s -= n;
-      U.ringFrom = U.ringRot;
-      U.ringRot += s * 360 / n;
       U.turnAnim = { s, n, t0: performance.now() };
     }
     U.turnSig = sig; U.lastTurn = turn; U.lastN = n;
@@ -2325,8 +2380,6 @@ function afterRender() {
           }
           el.animate(frames, opts);
         });
-        const ring = $('.ring');
-        if (ring) ring.animate([{ rotate: U.ringFrom + 'deg' }, { rotate: U.ringRot + 'deg' }], opts);
       }
       const front = $('.front');
       if (front) front.animate([{ transform: 'translateY(30px) scale(.98)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 600, delay: -el0 + 250, easing: 'cubic-bezier(.2,.9,.3,1.1)', fill: 'backwards' });
@@ -2341,7 +2394,7 @@ function playReveal(rk) {
   if (!target || !g || !g.result) { finishReveal(rk); return; }
   stopMusic();
   const vw = innerWidth / ZOOM, vh = innerHeight / ZOOM;
-  const W = Math.round(Math.min(240, vw * 0.52)), H = Math.round(W * 1.58);
+  const W = Math.round(Math.min(240, vw * 0.52)), H = Math.round(W * 1.6);
   const X = (vw - W) / 2, Y = Math.max(64, (vh - H) / 2);
   const at = el => { const t = box(el); return `translate(${t.left - X}px, ${t.top - Y}px) scale(${t.width / W})`; };
   const dim = document.createElement('div');
@@ -2426,7 +2479,7 @@ function overView() {
 }
 
 function modals() {
-  return songModal() + seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
+  return homeModals() + songModal() + seatModal() + roomSettingsModal() + avatarPicker() + (U.toast ? `<div class="toast ${U.toast.kind}">${esc(U.toast.msg)}</div>` : '');
 }
 
 function sfxOnPhase() {

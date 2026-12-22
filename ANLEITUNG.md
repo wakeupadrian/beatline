@@ -12,7 +12,7 @@ Keep the Terminal window open while you play.
 ## Start screen
 
 - At the top you pick the game: **Timeline** (the classic game, described below) or **Lyrics** (see [Lyrics mode](#lyrics-mode)).
-- **Edit profile** (right): your name and profile picture. Click the picture to open the picker with search.
+- **Your profile** (button at the top right): your name and profile picture. Click the picture to open the picker with search.
 - **Create room**: opens an online room right away. You are the host. (There is no separate local mode any more – to play on one screen, the host fills free seats with players on their device.)
 - **Join room**: type a 5-character room code and click **Join**.
 
