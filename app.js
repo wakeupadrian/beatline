@@ -218,6 +218,19 @@ const deckCount = g => typeof g.deck === 'number' ? g.deck : g.deck.length;
 const HIDDEN = ['start', 'place', 'tokens'];
 
 // Darf dieses Gerät (bzw. der Absender `from`) für Spieler p handeln?
+// „Next“ nach dem Aufdecken (#21): nur der Spieler, der als Nächstes dran ist, oder der Host. Lokal alle.
+function mayAdvance(nextIdx, from = NET.cid) {
+  return (NET.role !== 'guest' && from === NET.cid) || controls(nextIdx, from);
+}
+// Wer ist nach dem Aufdecken dran? (Timeline: Startkarten reihum, danach wieder der Startspieler)
+function nextUp(g) {
+  if (g.phase === 'start-result') return g.startDone + 1 < g.players.length ? (g.turn + 1) % g.players.length : g.startPlayer;
+  return (g.turn + 1) % g.players.length;
+}
+function waitNext(name) {
+  return `<p class="muted small wait-next">Waiting for <b>${esc(name)}</b> to go on …</p>`;
+}
+
 function controls(p, from = NET.cid) {
   const list = S.game ? S.game.players : S.settings.players;
   const P = list[p];
@@ -267,15 +280,64 @@ function startGame() {
   g.players.forEach(P => { P.start = draw(g); });
   g.startPlayer = Math.floor(Math.random() * n);
   g.turn = g.startPlayer;
-  g.current = g.players[g.turn].start;
+  // Erst auslosen (#22): Phase „draw“, nach DRAW_MS geht es mit der ersten Startkarte los (hostseitig im Timer)
+  g.phase = 'draw'; g.drawId = Math.random().toString(36).slice(2, 8); g.drawEnd = Date.now() + DRAW_MS;
 
   S.game = g;
   S.screen = 'game';
   resetTurnUi();
-  log(`Drawn: ${g.players[g.turn].name} starts.`);
   render();
-  toast(`${g.players[g.turn].name} starts!`);
+}
+
+function endDraw() {
+  const g = S.game;
+  g.phase = 'start';
+  g.current = g.players[g.turn].start;
+  log(`Drawn: ${g.players[g.turn].name} starts.`);
   prepareTrack(g.current);
+}
+
+// ---------- Auslosen, wer anfängt (#22) ----------
+// Ein Lichtpunkt läuft im Uhrzeigersinn um die Plätze, wird langsamer und bleibt beim Startspieler stehen.
+// Nur Optik: Jedes Gerät spielt die Animation selbst ab, das Ergebnis (g.startPlayer) kommt vom Host.
+const DRAW_MS = 4300;
+const drawRef = g => Math.max(0, g.players.findIndex((_, i) => controls(i)));   // beim Auslosen sitzt man selbst vorne
+const seatK = (g, i) => (i - (g.phase === 'draw' ? drawRef(g) : g.turn) + g.players.length) % g.players.length;
+function seatSpot(g, i) {
+  return g.phase === 'draw' && U.spin && U.spin.at === i ? (U.spin.win ? 'spot spot-win' : 'spot') : '';
+}
+function drawSpin() {
+  const g = S.game;
+  if (!g || S.screen !== 'game' || g.phase !== 'draw') { U.spin = null; return; }
+  const key = g.drawId;
+  if (U.spin && U.spin.key === key) return;
+  const n = g.players.length, first = drawRef(g);
+  const total = Math.max(2, Math.ceil(14 / n)) * n + (g.startPlayer - first + n) % n;
+  U.spin = { key, at: first, win: false };
+  let j = 0;
+  const show = () => {
+    document.querySelectorAll('.seat.spot').forEach(el => el.classList.remove('spot', 'spot-win'));
+    const el = document.querySelector(`.seat[data-seat="${U.spin.at}"]`);
+    if (el) el.classList.add('spot');
+    if (U.spin.win && el) el.classList.add('spot-win');
+  };
+  const step = () => {
+    const G = S.game;
+    if (!U.spin || U.spin.key !== key || !G || G.phase !== 'draw') return;
+    if (j >= total) {
+      U.spin.win = true; show();
+      if (!document.hidden) SFX.login();
+      toast(`${G.players[G.startPlayer].name} starts!`);
+      return;
+    }
+    j++;
+    U.spin.at = (first + j) % n;
+    show();
+    if (!document.hidden) SFX.tick(false);
+    setTimeout(step, 45 + 380 * Math.pow(j / total, 2.6));   // erst schnell, dann immer langsamer
+  };
+  show();
+  setTimeout(step, 250);
 }
 
 function resetTurnUi() {
@@ -834,7 +896,7 @@ function runGame(act, d, from) {
   const turnOk = controls(g.turn, from);
   switch (act) {
     case 'login-start': if (g.phase === 'start' && turnOk) loginStart(d); return null;
-    case 'next-start': if (g.phase === 'start-result') nextAfterStart(); return null;
+    case 'next-start': if (g.phase === 'start-result' && mayAdvance(nextUp(g), from)) nextAfterStart(); return null;
     case 'slot':
       if (g.phase === 'place' && turnOk && Number.isInteger(d.i) && d.i >= 0 && d.i <= g.players[g.turn].timeline.length) { g.slot = d.i; U.settle = true; }
       return null;
@@ -852,7 +914,7 @@ function runGame(act, d, from) {
       if (g.phase === 'tokens' && Number.isInteger(d.p) && d.p !== g.turn && controls(d.p, from)) passToken(d.p, !!d.on);
       return null;
     case 'next':
-      if (g.phase !== 'result') return null;
+      if (g.phase !== 'result' || !mayAdvance(nextUp(g), from)) return null;
       if (g.winner !== null && g.winner !== undefined) S.screen = 'over';
       else nextTurn();
       return null;
@@ -861,16 +923,17 @@ function runGame(act, d, from) {
 }
 
 // „No token“: Wer passt, will diese Runde keinen Token legen (kann es sich aber noch anders überlegen).
-// Haben alle gepasst, die noch einen Token legen könnten, und liegt keiner, wird sofort aufgedeckt.
-// Liegt schon ein Token, läuft die Zeit normal ab.
+// Haben alle entschieden, die einen Token legen könnten – Token gelegt oder gepasst –, wird sofort aufgedeckt (#7).
 const passed = (g, p) => (g.passed || []).includes(p);
 const mustDecide = g => g.players.map((_, i) => i).filter(i => i !== g.turn && (g.players[i].tokens > 0 || g.challenges.some(c => c.p === i)));
+const decided = (g, p) => passed(g, p) || g.challenges.some(c => c.p === p);
+const allDecided = g => mustDecide(g).every(i => decided(g, i));
 function passToken(p, on) {
   const g = S.game;
   if (g.players[p].tokens < 1 || g.challenges.some(c => c.p === p)) return;
   g.passed = (g.passed || []).filter(x => x !== p);
   if (on) g.passed.push(p);
-  if (mustDecide(g).every(i => passed(g, i))) reveal();
+  if (allDecided(g)) reveal();
 }
 
 function placeToken(p, slot) {
@@ -886,6 +949,7 @@ function placeToken(p, slot) {
   P.tokens--;
   g.challenges.push({ p, slot });
   g.passed = (g.passed || []).filter(x => x !== p);
+  if (allDecided(g)) reveal();
   return null;
 }
 
@@ -1357,6 +1421,7 @@ NET.on('state', msg => {
 // ---------- Timer ----------
 setInterval(() => {
   const g = S.game;
+  if (g && !g.mode && S.screen === 'game' && g.phase === 'draw' && NET.role !== 'guest' && Date.now() > g.drawEnd) { endDraw(); render(); return; }
   if (!g || S.screen !== 'game' || g.phase !== 'tokens') { U.tickSec = null; return; }
   const left = Math.max(0, g.timerEnd - Date.now());
   // jede volle Sekunde ein Schlag, die letzten drei dringlicher
@@ -1927,6 +1992,7 @@ function rulesHtml() {
 }
 
 function trackStatus(g) {
+  if (g.phase === 'draw') return `<span class="tstat">who starts?</span>`;
   if (!HIDDEN.includes(g.phase)) return `<span class="tstat">revealed</span>`;
   const t = curTrack(g);
   if (t === 'loading' || t === undefined) return `<span class="tstat">finding song …</span>`;
@@ -1972,7 +2038,7 @@ function seatAt(deg, dy = SEAT_DY) {
 }
 
 function seatHtml(g, i, k) {
-  const P = g.players[i], active = i === g.turn, pos = seatPos(k, g.players.length);
+  const P = g.players[i], active = i === g.turn && g.phase !== 'draw', pos = seatPos(k, g.players.length);
   const placed = g.phase === 'tokens' && g.challenges.some(c => c.p === i);
   const ini = esc(initials(P.name));
   // Token nur noch als kurze Angabe – gezogen wird aus der großen Ablage am Zeitstrahl
@@ -1982,7 +2048,7 @@ function seatHtml(g, i, k) {
     return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
   }).join('')}</div>`;
   const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
-  return `<div class="seat ${active ? 'active' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
+  return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
     <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span>${active ? ' · their turn' : ''}</div></div></div>
     ${fan}
   </div>`;
@@ -2042,7 +2108,7 @@ function tableHtml(g) {
       <path d="M78.3 16.3A44 44 0 0 0 23.6 14.9" marker-end="url(#ring-head)"/>
       <path d="M21.7 83.7A44 44 0 0 0 76.4 85.1" marker-end="url(#ring-head)"/>
     </svg></div></div>
-    <div class="seats">${g.players.map((P, i) => seatHtml(g, i, (i - g.turn + n) % n)).join('')}</div>
+    <div class="seats">${g.players.map((P, i) => seatHtml(g, i, seatK(g, i))).join('')}</div>
     ${centerHtml(g)}
   </section>`;
 }
@@ -2120,6 +2186,8 @@ function frontControls(g) {
   const A = g.players[g.turn], mine = controls(g.turn);
   const secs = TIMER_MS / 1000;
   switch (g.phase) {
+    case 'draw':
+      return `<div class="foot-main"><p><b>Who starts?</b> Drawing a player …</p></div>`;
     case 'start':
       return mine
         ? `<div class="foot-main"><p><b>Your start card.</b> Title + artist right = +1 token.</p>${guessInputs('login-start', 'Log in &amp; reveal', false)}</div>`
@@ -2148,12 +2216,13 @@ function frontControls(g) {
         const on = passed(g, i), who = free.length > 1 ? esc(g.players[i].name) + ': ' : '';
         return `<button class="ghost ${on ? 'pass-on' : ''}" data-act="token-pass" data-p="${i}" data-on="${on ? 0 : 1}" aria-pressed="${on}">${who}${on ? '✓ No token' : 'No token'}</button>`;
       }).join('');
-      return `<div class="foot-main">${txt}</div><div class="pass-box">${btns}<span class="muted small">${need.filter(i => passed(g, i)).length}/${need.length} want no token</span></div>`;
+      return `<div class="foot-main">${txt}</div><div class="pass-box">${btns}<span class="muted small">${need.filter(i => decided(g, i)).length}/${need.length} decided</span></div>`;
     }
     case 'start-result':
     case 'result': {
       const rv = revealState(g), r = g.result;
-      const btn = g.phase === 'start-result'
+      const btn = !mayAdvance(nextUp(g)) ? waitNext(g.players[nextUp(g)].name)
+        : g.phase === 'start-result'
         ? `<button class="primary" data-act="next-start">${g.startDone + 1 < g.players.length ? 'Next start card' : 'Let\'s go'}</button>`
         : `<button class="primary" data-act="next">${g.winner !== null && g.winner !== undefined ? 'See the winner' : 'Next'}</button>`;
       return `<div class="result-info res-row ${rv.wait ? 'wait' : ''}" style="flex:1"><div>${guessReview(g)}<div class="res-lines">${r.lines.map(l => `<p>${esc(l)}</p>`).join('')}</div></div>${btn}</div>`;
@@ -2193,8 +2262,8 @@ function frontHtml(g) {
   const tray = tokenTray(g);
   return `<section class="front" style="--pc:${A.color};--n:${Math.max(6, count)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
-      <div class="fh-who">${faceHtml(A)}${esc(A.name)}'s timeline</div>
-      <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>
+      ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${esc(A.name)}'s timeline</div>
+      <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
     </div>
     <div class="tl-row">
       <div class="tl-col"><div class="tl-wrap">${frontTimeline(g)}</div>
@@ -2208,16 +2277,18 @@ function frontHtml(g) {
 // Tisch dreht sich, bis die nächste Person unten vorne sitzt (auch für den Lyrics-Modus)
 function turnSpin(g, sig) {
   const n = g.players.length;
+  const turn = g.phase === 'draw' ? drawRef(g) : g.turn;   // beim Auslosen sitzt man selbst vorne, danach dreht der Tisch zum Startspieler
+  sig += g.phase === 'draw' ? '|draw' : '';
   if (U.turnSig !== sig) {
     if (U.turnSig !== null && U.booted && U.lastN === n) {
       // Tisch dreht sich, bis die nächste Person unten vorne sitzt
-      let s = ((U.lastTurn - g.turn) % n + n) % n;
+      let s = ((U.lastTurn - turn) % n + n) % n;
       if (s > n / 2) s -= n;
       U.ringFrom = U.ringRot;
       U.ringRot += s * 360 / n;
       U.turnAnim = { s, n, t0: performance.now() };
     }
-    U.turnSig = sig; U.lastTurn = g.turn; U.lastN = n;
+    U.turnSig = sig; U.lastTurn = turn; U.lastN = n;
   }
 }
 
@@ -2396,6 +2467,7 @@ function render() {
   U.settle = false;
   afterRender();
   LYR.after();
+  drawSpin();
   U.booted = true;
 }
 

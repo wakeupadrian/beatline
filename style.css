@@ -909,3 +909,10 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
   .ly-answer button { padding: 8px 12px; }
   .ly-row .ghost { padding: 4px 8px; }
 }
+
+/* ---------- Auslosen, wer anfängt (#22) ---------- */
+.seat.spot .plate { transition: none; border-color: #ffd23f; box-shadow: 0 0 0 4px rgba(255,210,63,.4), 0 0 30px rgba(255,210,63,.75), var(--shadow); }
+.seat.spot-win .plate { animation: spotwin .45s ease-in-out 3; }
+@keyframes spotwin { 50% { transform: scale(1.1); } }
+/* „Next“ nach dem Aufdecken (#21): wer nicht dran ist, wartet */
+.wait-next { margin: 0; align-self: center; }

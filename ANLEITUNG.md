@@ -51,12 +51,13 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 
 ## Rules
 
-- 2–8 players, solo or in teams. The order is drawn at random, then it goes clockwise.
+- 2–8 players, solo or in teams. At the start a light runs around the table and stops at the player who begins, then it goes clockwise.
+- After a card is revealed, the player whose turn is next (or the host) taps **Next** – everyone else sees who they're waiting for.
 - **Teams:** up to 4 – red, blue, purple, green. In the waiting room everyone keeps their own seat and picture; tap your seat to pick your team (the host can also move people). In the game each team gets one seat with all member pictures, a shared timeline and shared tokens. Every member can drag and type on their own device. At least 2 teams need players to start.
 - Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
 - **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
 - Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
-- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. Don't want to place one? Tap **No token** – once everyone else with a token has tapped it, the card is revealed without waiting for the timer. You can still change your mind until then. If somebody has placed a token, the timer runs to the end. If nobody else has a token, the card is revealed right away.
+- After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. Don't want to place one? Tap **No token**. As soon as everyone else with a token has decided – placed a token or tapped No token – the card is revealed without waiting for the timer. Until then you can still change your mind. If nobody else has a token, the card is revealed right away.
 - **Reveal:** placed right → you keep the card. Wrong, but a token is right → its owner gets the card. Otherwise it's discarded. Placed tokens are always gone.
 - Tokens can only be used for placing.
 - Same year as a card in the timeline? It may go right before or after it.
@@ -75,7 +76,8 @@ A second game, online only – everyone plays on their own phone or laptop.
 
 - **Start:** pick **Lyrics** at the top of the start screen → **Create room** and send the invite link. Guests who open the link land in the Lyrics room automatically.
 - **Room settings:** deck (**US charts** or **Hiphop & RnB**), cards to win (default 10), lives (default 3), from/to year.
-- **Your turn:** the song plays on everyone's device (YouTube) and stops right before a line. Only then do you see the last words that were sung and one gap per missing word (3–6 words, up to the end of the line). You have 20 seconds to type them and may listen once more (that time doesn't count).
+- **Who starts** is drawn at the table, then it goes clockwise. After a song is revealed, the next player (or the host) taps **Next song**.
+- **Your turn:** the song plays on everyone's device (YouTube) and stops right before a line of the hook. Only then do you see the last words that were sung and one gap per missing word (3–6 words, up to the end of the line). You have 20 seconds to type them and may listen once more (that time doesn't count).
 - **Right:** you get the card. **Wrong or too slow:** you lose a life, and everyone else has 5 seconds to **BUZZ** – the buzzer bottom right is grey until you're allowed to press it, then it turns red. The first one gets 15 seconds – right steals the card, wrong costs a life and the rest can buzz again. Each player gets one try per song. Nobody knows it → the card is gone.
 - **Checking:** capitals, punctuation and apostrophes don't matter, small typos in longer words are fine, “gonna” counts as “going to”. Every missing word has to be there.
 - **Out and winning:** at 0 lives you're out and watch the rest. First to 10 cards wins – or the last one with lives left.
@@ -122,7 +124,7 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `hiphop.js` | Deck “Hiphop & RnB” (own songs plus songs from Adrian's playlist, listed by Apple id) |
 | `german.js` | Deck “German charts”: German-language songs only (own songs plus German-language hits from the other lists, listed by Apple id) |
 | `lyrics.js` | Lyrics mode: rules, YouTube player, answer check, screens |
-| `lyricsync.js` | Lyrics mode: for each song the YouTube video and the 3 stopping points (no lyrics) |
+| `lyricsync.js` | Lyrics mode: for each song the YouTube video and up to 3 stopping points in the hook (no lyrics) |
 | `style.css` | Design |
 | `Beatline starten.command` | Starts the local server |
 
