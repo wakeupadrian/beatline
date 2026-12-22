@@ -42,7 +42,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
   - In `style.css` keine `vh`/`vw`, sondern `calc(var(--vh, 1vh) * N)` bzw. `--vw`.
   - In JS Maße über `box(el)` statt `getBoundingClientRect()` und `ptX(e)`/`ptY(e)` statt `clientX`/`clientY`, sonst sitzen gezogene Karten neben dem Finger.
 - **Design** (#26, „Klavierlack, Messing, Streifen“): Farben, Schriften und Materialien stehen als Variablen oben in `style.css`. Dunkel ist der Standard, hell nur nach Umschalten (`jg.theme`). Tisch, Plattenspieler, Fernseher und Karten sehen in beiden Modi gleich aus (`--sleeve`, `--cream`, `--brass`, `--gold`).
-  - Schriften: Bodoni Moda (Überschriften, Jahre) und Figtree (alles andere) von Google Fonts, Link in `index.html`.
+  - Schriften: Bodoni Moda (Überschriften, Jahre) und Figtree (alles andere). Sie liegen in `fonts/` und werden oben in `style.css` eingebunden, bewusst nicht über Google Fonts (#28: sonst erfährt Google die IP jedes Spielers).
   - Karten sind schlichte Karten im Format 1:1,6 (Inhaber-Entscheidung: keine herausschauende Schallplatte); die Rückseite ist `BACK_ART` in `app.js`.
   - Startbildschirm: Der Streifen schließt bündig mit dem rechten und unteren Fensterrand ab und darf dort nicht abgeschnitten sein (`.hs-in`), der Text liegt links am Rand (`--hx`), auf breiten Fenstern wächst die Überschrift mit (`--wide`). Am Handy läuft der Streifen unter dem Text aus dem Bild.
   - Plattenspieler (`deckHtml()`): alle Maße hängen an `--u`, zum Verkleinern nur `--u` ändern.
@@ -73,6 +73,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 | `net.js` | `window.NET`: Online-Räume über MQTT |
 | `avatars.js` | `window.AVATARS`: Profilbild-Pool |
 | `avatars/` | 256×256-JPGs + `CREDITS.md` (Lizenznachweise, muss bleiben) |
+| `fonts/` | Bodoni Moda und Figtree als variable WOFF2 (latin + latin-ext) mit Lizenztexten (OFL, müssen bleiben) |
 | `preview.jpg` | Vorschaubild für geteilte Links (1200×630, `og:image` in `index.html`). Nach einer Änderung dort `preview.jpg?v=` hochzählen, sonst zeigen WhatsApp & Co. das alte |
 | `style.css` | Design inkl. Dark Mode (`[data-theme=dark]`) |
 | `ANLEITUNG.md` | Spieleranleitung (englisch) |
