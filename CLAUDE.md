@@ -71,12 +71,13 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 
 ## Spielregeln (so wie sie im Code umgesetzt sind)
 
-- 2–8 Spieler, solo oder in Teams. Reihenfolge wird zufällig gezogen, dann im Uhrzeigersinn.
+- 2–8 Spieler, solo oder in Teams. Wer anfängt, wird zufällig gezogen, dann im Uhrzeigersinn. **Auslosen** (#22, beide Modi): Das Spiel startet in der Phase `draw` (`DRAW_MS`); jedes Gerät spielt dabei `drawSpin()` ab (Lichtpunkt läuft um die Plätze, bleibt bei `g.startPlayer` stehen, man selbst sitzt währenddessen vorne, `seatK()`), danach startet der Host die erste Runde (`endDraw()` bzw. `hostTick` im Lyrics-Modus) und der Tisch dreht sich zum Startspieler.
+- **Weiter nach dem Aufdecken** (#21, beide Modi): „Next“ darf nur, wer als Nächstes dran ist (`nextUp()` bzw. `upNext()` in `lyrics.js`), oder der Host (`mayAdvance()`); alle anderen sehen „Waiting for X …“.
 - **Teams:** höchstens 4 mit festen Farben (`TEAMS`: Rot, Blau, Lila, Grün). Im Warteraum sitzt jeder einzeln mit eigenem Bild und `team`-Index; Teamwahl durch Tippen auf den eigenen Platz, Host kann Gäste verschieben, „Shuffle teams“ verteilt gleichmäßig. Beim Start fasst `startGame()` jedes Team zu einem Spieler-Eintrag zusammen: gemeinsamer Zeitstrahl, gemeinsame Token, `crew` (Bilder aller Mitglieder) und `cids` (jedes Mitglied darf vom eigenen Gerät aus spielen, siehe `controls()`). Mindestens 2 besetzte Teams.
 - Jeder startet mit **1 Token** und einer **verdeckten Startkarte**. Die Startkarten werden reihum gespielt: Titel + Interpret richtig = +1 Token, dann wird aufgedeckt (Phasen `start` → `start-result`).
 - **Zug** (`place`): Ausschnitt hören → verdeckte Karte in den eigenen Zeitstrahl ziehen → Titel und Interpret tippen → **Log in**.
   - Titel **und** Interpret richtig = +1 Token, egal ob die Position stimmt. Nur der aktive Spieler kann so Token verdienen. Kein Token-Limit.
-- **Token-Phase** (`tokens`, `TIMER_MS = 10_000`): Die anderen haben 10 s, um einen Token in die Lücke zu ziehen, wo der Song ihrer Meinung nach hingehört. Pro Lücke gilt: wer zuerst kommt. Hat niemand sonst Token, wird sofort aufgedeckt. **„No token“** (`pass`, `g.passed`): Haben alle gepasst, die noch einen Token haben, wird sofort aufgedeckt. Passen lässt sich zurücknehmen; liegt ein Token, läuft die Zeit normal ab. Allein vorzeitig aufdecken kann niemand.
+- **Token-Phase** (`tokens`, `TIMER_MS = 10_000`): Die anderen haben 10 s, um einen Token in die Lücke zu ziehen, wo der Song ihrer Meinung nach hingehört. Pro Lücke gilt: wer zuerst kommt. Hat niemand sonst Token, wird sofort aufgedeckt. **„No token“** (`pass`, `g.passed`): Haben alle mit Token entschieden (Token gelegt oder gepasst, `allDecided()`), wird sofort aufgedeckt. Passen lässt sich bis dahin zurücknehmen. Allein vorzeitig aufdecken kann niemand.
 - **Aufdecken** (`result`): Richtig gelegt → Karte bleibt. Falsch, aber ein Token liegt richtig → dessen Besitzer bekommt die Karte. Sonst Ablagestapel. **Gelegte Token sind immer weg.** Token kann man nur zum Legen benutzen.
 - Gleiches Jahr wie eine liegende Karte → darf direkt davor oder dahinter.
 - **Schwierigkeit „Month/Year“:** Karten zeigen „Mar 2021“, sortiert wird nach Jahr + Monat, nur exakt gleicher Monat darf auf beide Seiten. Nur Songs mit bekanntem Monat kommen in den Stapel.
@@ -96,7 +97,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - **Untertitel** (#14): YouTube blendet sie je nach Konto oder Video von selbst ein, `noCaptions()` schaltet sie bei jedem Video aus. Videos mit fest eingebranntem Text stehen in `TEXT_IN_VIDEO` und kommen nicht in den Stapel. Gefunden wurden sie per Texterkennung auf je 3 YouTube-Standbildern, einzelne können also noch fehlen: dann die YouTube-id ergänzen.
 - **Weiterspielen** (#16): Nach dem Stopp pausiert `onPlayerState()` das Video sofort wieder, wenn jemand es antippt; außerdem wird an den Anfang des Ausschnitts zurückgespult. Erst in `reveal` darf man weiterhören.
 - **Wichtig:** YouTube sperrt Musikvideos auf `127.0.0.1` (Fehler 150), auf `localhost` und der Live-Seite gehen sie. Die Seite zeigt dann einen Hinweis.
-- **Daten erzeugen** (`lyricsync.js`): pro Song synchronisierte Lyrics bei LRCLIB suchen (Titel + erster Interpret), dann ein YouTube-Video, dessen Länge auf ±1 s zur LRCLIB-Version passt (bevorzugt „Provided to YouTube“/„- Topic“-Audio, ohne Live/Remix/Lyric-Videos usw.). So stimmen die Zeitstempel ohne Abgleich. Stellen: Zeilen mit 3–6 Wörtern (bei längeren die ersten 5), nicht zu nah am Anfang/Ende, keine Füllwörter-Zeilen, mindestens 20 s Abstand; eine davon bevorzugt im Refrain. Die Skripte liegen nur lokal in `tools/lyrics/` (per `.git/info/exclude` nicht im Repo): `allsongs.py`, `yt.py`, `lrc.py` + `ytmatch.py` (Chart-Songs), `pipe2.py` (Hiphop-Deck), `build_sync.py` (schreibt `lyricsync.js`).
+- **Daten erzeugen** (`lyricsync.js`): pro Song synchronisierte Lyrics bei LRCLIB suchen (Titel + erster Interpret), dann ein YouTube-Video, dessen Länge auf ±1 s zur LRCLIB-Version passt (bevorzugt „Provided to YouTube“/„- Topic“-Audio, ohne Live/Remix/Lyric-Videos usw.). So stimmen die Zeitstempel ohne Abgleich. Stellen: Zeilen mit 3–6 Wörtern (bei längeren die ersten 5), nicht zu nah am Anfang/Ende, keine Füllwörter-Zeilen, mindestens 20 s Abstand; **nur aus der Hook** (#17: Zeilen, die im Song mindestens zweimal vorkommen). Songs ohne erkennbare Hook sind nicht im Lyrics-Modus. Die Skripte liegen nur lokal in `tools/lyrics/` (per `.git/info/exclude` nicht im Repo): `allsongs.py`, `yt.py`, `lrc.py` + `ytmatch.py` (Chart-Songs), `pipe2.py` (Hiphop-Deck), `build_sync.py` (schreibt `lyricsync.js`).
 - **Prototyp:** `lyrics-test/` (lokal, nicht im Repo) ist die erste Testseite mit Bewertungsknöpfen pro Stelle.
 
 ## Datenformate
@@ -177,10 +178,11 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Seiten-Zoom: passt sich selbst an jede Bildschirmgröße an, auch auf dem iPad (#2).
 - Suchleiste „Is my song in Beatline?“ auf Startbildschirm und im Warteraum, Songwünsche landen per GitHub Action in `SONGWUENSCHE.md` (#1).
 - Deck „German charts“ nur noch deutschsprachig, 154 Songs (`german.js`, #3).
-- **Lyrics-Modus** (#12): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (363 von 364 Songs spielbar) und Hiphop & RnB (1.400 von 1.425 spielbar, #19). Startbildschirm ohne „Local“.
+- **Lyrics-Modus** (#12): eigener Spielmodus mit YouTube-Player im Retro-Fernseher, festem Buzzer, Leben und Steal-Runden; Decks US charts (354 von 364 Songs spielbar) und Hiphop & RnB (1.289 von 1.425 spielbar, #19), seit #17 nur Stellen aus der Hook. Startbildschirm ohne „Local“.
 - Token-Phase: jede Lücke auch bei langem Zeitstrahl erreichbar (#5), „No token“ statt direktem Skip (#7).
 - Pause-Knopf am Plattenspieler (#8), aufgedeckte Karten antippen zeigt sie groß und spielt sie an (#10).
-- Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16).
+- Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16), nur Hook-Zeilen (#17).
+- Beide Modi: Startspieler wird am Tisch ausgelost (#22), „Next“ nur für den nächsten Spieler oder den Host (#21).
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.

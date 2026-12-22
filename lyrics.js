@@ -144,11 +144,11 @@ window.LYR = (() => {
       replays: 0, playSeq: 0, result: null, log: [], winner: null,
     };
     g.startPlayer = g.turn = Math.floor(Math.random() * units.length);
+    // Erst auslosen (#22, Animation in app.js: drawSpin), dann holt hostTick die erste Karte
+    g.phase = 'draw'; g.drawId = Math.random().toString(36).slice(2, 8); g.drawEnd = Date.now() + DRAW_MS;
     S.game = g; S.screen = 'game';
     L.prep = {};
-    lyLog(g, `Drawn: ${g.players[g.turn].name} starts.`);
-    toast(`${g.players[g.turn].name} starts!`);
-    loadCard();
+    render();
   }
 
   // Nächste Karte ziehen, Lyrics holen, dann Ausschnitt starten. Karten ohne passende Lyrics fliegen still raus.
@@ -229,12 +229,17 @@ window.LYR = (() => {
     else if (!al.length) g.winner = g.players.map((P, i) => i).sort((a, b) => g.players[b].cards.length - g.players[a].cards.length)[0];
   }
 
-  function nextTurn(g) {
+  // Nächster lebender Spieler nach dem, der dran war
+  function upNext(g) {
     const n = g.players.length;
     for (let k = 1; k <= n; k++) {
       const i = (g.turn + k) % n;
-      if (!g.players[i].out) { g.turn = i; break; }
+      if (!g.players[i].out) return i;
     }
+    return g.turn;
+  }
+  function nextTurn(g) {
+    g.turn = upNext(g);
     loadCard();
   }
 
@@ -273,7 +278,7 @@ window.LYR = (() => {
         }
         return null;
       case 'ly-next':
-        if (g.phase !== 'reveal') return null;
+        if (g.phase !== 'reveal' || !mayAdvance(upNext(g), from)) return null;   // #21
         if (g.winner !== null && g.winner !== undefined) { stopClip(); S.screen = 'over'; }
         else nextTurn(g);
         return null;
@@ -284,6 +289,10 @@ window.LYR = (() => {
   // Zeit abgelaufen (nur Host)
   function hostTick(g) {
     const now = Date.now();
+    if (g.phase === 'draw') {
+      if (now > g.drawEnd) { lyLog(g, `Drawn: ${g.players[g.turn].name} starts.`); loadCard(); }
+      return;
+    }
     if (g.phase === 'listen' && now > g.listenEnd) { toAnswer(g); render(); }
     else if (g.phase === 'answer' && now > g.timerEnd) { submit(g, g.turn, ''); render(); }
     else if (g.phase === 'steal' && now > g.timerEnd) { submit(g, g.buzzer, ''); render(); }
@@ -491,7 +500,7 @@ window.LYR = (() => {
   const hearts = (P, total) => Array.from({ length: total }, (_, i) => `<span class="heart ${i < P.lives ? '' : 'lost'}">♥</span>`).join('');
 
   function seat(g, i, k) {
-    const P = g.players[i], active = i === g.turn;
+    const P = g.players[i], active = i === g.turn && g.phase !== 'draw';
     const pos = seatPos(k, g.players.length, 150);   // weiter außen als bei Timeline: der Fernseher ist höher als der Plattenspieler
     const buzzer = g.buzzer === i && g.phase === 'steal';
     const wrong = g.wrong.includes(i) && g.phase !== 'reveal';
@@ -501,7 +510,7 @@ window.LYR = (() => {
       const u = coverOf(id);
       return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
     }).join('')}</div>`;
-    return `<div class="seat ${active ? 'active' : ''} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}">
+    return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}">
       <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div>
         <div class="pl-meta">${P.out ? '<b class="ly-outtag">out</b>' : `<span class="hearts">${hearts(P, g.lives)}</span>`} · ${P.cards.length}/${g.target}</div></div></div>
       ${fan}
@@ -526,7 +535,7 @@ window.LYR = (() => {
         <path d="M78.3 16.3A44 44 0 0 0 23.6 14.9" marker-end="url(#ring-head)"/>
         <path d="M21.7 83.7A44 44 0 0 0 76.4 85.1" marker-end="url(#ring-head)"/>
       </svg></div></div>
-      <div class="seats">${g.players.map((P, i) => seat(g, i, (i - g.turn + n) % n)).join('')}</div>
+      <div class="seats">${g.players.map((P, i) => seat(g, i, seatK(g, i))).join('')}</div>
       <div class="center">
         <div class="pile"><div class="pile-stack">${backCard()}${backCard()}${backCard()}</div><div class="pile-n">${deckCount(g)} in the deck</div></div>
         <div class="ly-screen-col">${tv(g)}</div>
@@ -536,10 +545,10 @@ window.LYR = (() => {
   }
   // Retro-Fernseher: das YouTube-Video liegt unverdeckt im Bildschirm, Antenne, Knöpfe und Lämpchen sind Deko
   function tv(g) {
-    const noise = g.phase === 'load';
+    const noise = g.phase === 'load' || g.phase === 'draw';
     const blocked = L.blocked && ['listen', 'answer', 'reveal'].includes(g.phase);
     const cls = [L.onAir ? 'on' : '', g.phase === 'buzz' ? 'buzz' : '', blocked ? 'blocked' : ''].join(' ');
-    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? '<span class="ly-screen-msg">Next song …</span>' : ''}</div>`);
+    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? `<span class="ly-screen-msg">${g.phase === 'draw' ? 'Who starts?' : 'Next song …'}</span>` : ''}</div>`);
   }
   // Warteraum: Fernseher mit Rauschen. Ohne die id „ly-screen“, damit der Player hier nie eingeblendet wird
   const idleTv = () => tvBox('idle', '<div class="ly-screen static"><span class="ly-screen-msg">Lyrics</span></div>');
@@ -562,9 +571,9 @@ window.LYR = (() => {
   // Die Zeile: davor der letzte gesungene Text, dann die Lücken bzw. beim Tippen die eigenen Wörter
   function stage(g) {
     // Solange der Song läuft, bleibt die Zeile verdeckt – sie erscheint erst, wenn er stoppt
-    if (!g.lyr || g.phase === 'load' || g.phase === 'listen') {
+    if (!g.lyr || g.phase === 'load' || g.phase === 'listen' || g.phase === 'draw') {
       return `<div class="ly-stage ly-hold"><div class="ly-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="ly-hold-txt">${g.phase === 'listen' ? 'Listen … the lyrics appear when the song stops' : 'Next song …'}</div></div>`;
+        <div class="ly-hold-txt">${g.phase === 'listen' ? 'Listen … the lyrics appear when the song stops' : g.phase === 'draw' ? 'Drawing who starts …' : 'Next song …'}</div></div>`;
     }
     const prev = g.lyr.prev.split(' ');
     const shown = (prev.length > 10 ? '… ' : '') + prev.slice(-10).join(' ');
@@ -612,6 +621,7 @@ window.LYR = (() => {
         <button class="primary" data-act="ly-submit">${label}</button>
       </div>`;
     switch (g.phase) {
+      case 'draw': return `<p class="ly-msg"><b>Who starts?</b> Drawing a player …</p>`;
       case 'load': return `<p class="ly-msg">Shuffling the next song for <b>${esc(A.name)}</b> …</p>`;
       case 'listen':
         return controls(g.turn)
@@ -634,7 +644,7 @@ window.LYR = (() => {
         const end = g.winner !== null && g.winner !== undefined;
         return `${tries(g)}<div class="ly-result">
           <p class="ly-verdict ${r.got === null ? 'bad' : 'ok'}">${txt}</p>
-          <button class="primary" data-act="ly-next">${end ? 'See the winner' : 'Next song'}</button>
+          ${mayAdvance(upNext(g)) ? `<button class="primary" data-act="ly-next">${end ? 'See the winner' : 'Next song'}</button>` : waitNext(g.players[upNext(g)].name)}
         </div>`;
       }
     }
@@ -662,9 +672,10 @@ window.LYR = (() => {
     const A = g.players[g.turn];
     const who = g.phase === 'steal' ? g.players[g.buzzer] : A;
     const head = g.phase === 'steal' ? `${esc(who.name)} steals` : `${esc(A.name)}'s turn`;
-    return `<section class="front ly-front" style="--pc:${who.color}">
+    const draw = g.phase === 'draw';   // beim Auslosen noch nicht verraten, wer anfängt
+    return `<section class="front ly-front" style="--pc:${draw ? 'var(--accent)' : who.color}">
       <div class="front-head">
-        <div class="fh-who">${faceHtml(who)}${head}</div>
+        <div class="fh-who">${draw ? 'Who starts?' : faceHtml(who) + head}</div>
         <div class="ly-head-r">
           <span class="muted small">${who.cards.length}/${g.target} cards · ${who.lives} ${who.lives === 1 ? 'life' : 'lives'}</span>
           <button class="ghost small ly-log-btn ${L.logOpen ? 'on' : ''}" data-act="ly-log">Log</button>
