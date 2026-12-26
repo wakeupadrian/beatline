@@ -75,6 +75,7 @@ SONGS.push(
   [2016, "Fifth Harmony", "Work from Home", "W", 2, 1087445213],
   [2016, "Ariana Grande", "Into You", "W", 5, 1440835646],
   [2016, "Little Mix", "Shout Out to My Ex", "W", 10, 1163805551],
+  [2017, "Lana Del Rey, A$AP Rocky & Playboi Carti", "Summer Bummer", "W", 7, 1440900280],
   [2018, "Dua Lipa", "IDGAF", "W", 1, 1227678501],
   [2018, "Ariana Grande", "no tears left to cry", "W", 4, 1399202959],
   [2019, "Ariana Grande", "7 rings", "W", 1, 1450330685],

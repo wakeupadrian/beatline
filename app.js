@@ -72,17 +72,44 @@ const WHITEGIRL = (() => {
   });
   return ids;
 })();
-// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts, „W“ nur in Whitegirl
+// Deck „Deutschrap“ (deutschrap.js): eigene Songs mit Charts-Feld "R" plus die über ihre Apple-id
+// gelisteten Deutschrap-Songs aus den anderen Dateien (DEUTSCHRAP_FROM_OTHERS).
+const DEUTSCHRAP = (() => {
+  const want = new Set(window.DEUTSCHRAP_FROM_OTHERS || []), seen = new Set(), ids = new Set();
+  SONGS.forEach((s, i) => {
+    if (s[3] === 'R') ids.add(i);
+    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+  });
+  return ids;
+})();
+// Deck „All songs mixed“: alle Songs aus allen Dateien, jeder nur einmal. Doppelt heißt: gleiche Apple-id oder
+// gleicher Titel und Interpret (z. B. „OutKast“/„Outkast“). Von zweien bleibt der erste, außer nur der zweite hat einen Monat.
+const MIX = (() => {
+  const seen = new Map(), ids = new Set();
+  const norm = (x, brackets) => MATCH.norm(x.replace(/@/g, 'at '), brackets);   // „@ MEH“ und „Meh“ sind zwei Songs
+  SONGS.forEach((s, i) => {
+    const keys = [norm(s[2], true) + '|' + norm(s[1].replace(/^ms\.? /i, ''))];
+    if (s[5]) keys.push(s[5]);
+    const old = keys.map(k => seen.get(k)).find(x => x !== undefined);
+    const keep = old === undefined || (s[4] && !SONGS[old][4]) ? i : old;
+    if (keep === i) { ids.delete(old); ids.add(i); }
+    keys.forEach(k => seen.set(k, keep));
+  });
+  return ids;
+})();
+// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts, „W“ nur in Whitegirl, „R“ nur in Deutschrap
 function inDeck(market, s, i) {
   if (market === 'HIPHOP') return HIPHOP.has(i);
   if (market === 'DE') return GERMAN.has(i);
   if (market === 'WHITEGIRL') return WHITEGIRL.has(i);
-  if (s[3] === 'H' || s[3] === 'G' || s[3] === 'W') return false;
+  if (market === 'RAP_DE') return DEUTSCHRAP.has(i);
+  if (market === 'MIX') return MIX.has(i);
+  if (s[3] === 'H' || s[3] === 'G' || s[3] === 'W' || s[3] === 'R') return false;
   if ((market === 'ADRIAN') !== (s[3] === 'A')) return false;
   if (market === 'US' && s[3] === 'DE') return false;
   return true;
 }
-const deckFamily = m => (m === 'ADRIAN' || m === 'HIPHOP' || m === 'WHITEGIRL' ? m : 'CHARTS');
+const deckFamily = m => (['ALL', 'DE', 'US'].includes(m) ? 'CHARTS' : m);
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -1723,7 +1750,7 @@ function songIndex() {
     const key = MATCH.norm(s[2], true) + '|' + MATCH.norm(s[1]);
     let e = byKey.get(key);
     if (!e) { e = { title: s[2], artist: s[1], year: s[0], hay: MATCH.norm(s[2]) + '|' + MATCH.norm(s[1]), t: MATCH.norm(s[2]), decks: new Set() }; byKey.set(key, e); }
-    Object.keys(MARKETS).forEach(m => { if (inDeck(m, s, i)) e.decks.add(m); });
+    Object.keys(MARKETS).forEach(m => { if (m !== 'MIX' && inDeck(m, s, i)) e.decks.add(m); });   // im Mix ist jeder Song
   });
   SONG_INDEX = [...byKey.values()];
   return SONG_INDEX;
@@ -1822,7 +1849,7 @@ function deckHtml(cov = null, spin = '') {
     <span class="platter"><span class="record"><span class="label" style="${spin}${cov ? `;background:url('${esc(cov)}') center/cover` : ''}">${cov ? '' : LABEL_ART}</span></span><span class="sheen"></span></span>${ARM}`;
 }
 
-const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB', WHITEGIRL: 'Whitegirl' };
+const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB', WHITEGIRL: 'Whitegirl', RAP_DE: 'Deutschrap', MIX: 'All songs mixed' };
 const MARKET_INFO = {
   ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
   DE: 'German-language hits since 1976 – from Schlager and Neue Deutsche Welle to Deutschpop and Deutschrap.',
@@ -1830,6 +1857,8 @@ const MARKET_INFO = {
   ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
   HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
   WHITEGIRL: 'Pop to scream along to – from ABBA and Britney to Taylor Swift, Olivia Rodrigo and Sabrina Carpenter.',
+  RAP_DE: 'German rap from the early 90s until today – from Advanced Chemistry and Fettes Brot to Haftbefehl, Apache 207 and Ski Aggu.',
+  MIX: 'Every song from every deck, shuffled together – no song twice.',
 };
 function settingsSummary(st) {
   if (LYR.isLyrics()) return LYR.summary();
@@ -2030,6 +2059,10 @@ function roomSettingsModal() {
       ${HIPHOP.size ? `<button class="${st.market === 'HIPHOP' ? 'sel' : ''}" data-act="set-market" data-v="HIPHOP">${MARKETS.HIPHOP}</button>` : ''}
       ${WHITEGIRL.size ? `<button class="${st.market === 'WHITEGIRL' ? 'sel' : ''}" data-act="set-market" data-v="WHITEGIRL">${MARKETS.WHITEGIRL}</button>` : ''}
     </div>` : ''}
+    <div class="seg seg-more">
+      <button class="${st.market === 'RAP_DE' ? 'sel' : ''}" data-act="set-market" data-v="RAP_DE">${MARKETS.RAP_DE}</button>
+      <button class="${st.market === 'MIX' ? 'sel' : ''}" data-act="set-market" data-v="MIX">${MARKETS.MIX}</button>
+    </div>
     <div class="opts">
       <label class="lbl">Cards to win
         <select data-bind="target">${[5, 6, 7, 8, 9, 10, 12, 15].map(n => `<option ${n === st.target ? 'selected' : ''}>${n}</option>`).join('')}</select>
