@@ -59,12 +59,13 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 
 | Datei | Inhalt |
 |---|---|
-| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → german → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → german → whitegirl → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
 | `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `hiphop.js` | Deck „Hiphop & RnB“: `HIPHOP_FROM_PLAYLIST` (Apple-ids von 984 Songs aus `playlist.js`, nicht doppelt gespeichert) + 442 eigene Songs mit Charts-Feld `"H"`. Zusammen 1.425 Karten (eine Apple-id steht in `playlist.js` doppelt, zählt einmal) |
 | `german.js` | Deck „German charts“, nur deutschsprachige Songs: `GERMAN_FROM_CHARTS` (Apple-ids von 73 Songs aus `songs.js` und 3 aus `hiphop.js`, nicht doppelt gespeichert) + 78 eigene Songs mit Charts-Feld `"G"`. Zusammen 154 Karten |
+| `whitegirl.js` | Deck „Whitegirl“, Pop zum Mitsingen: `WHITEGIRL_FROM_DECKS` (Apple-ids von 76 Songs aus `songs.js`, nicht doppelt gespeichert) + 89 eigene Songs mit Charts-Feld `"W"`. Zusammen 165 Karten |
 | `match.js` | `window.MATCH`: großzügige Prüfung von getipptem Titel/Interpret |
 | `lyrics.js` | `window.LYR`: kompletter Lyrics-Modus (Regeln, Host-Logik, YouTube-Player, Antwortprüfung, Ansichten, Raumeinstellungen). Wird vor `app.js` geladen und benutzt dessen Globals erst zur Laufzeit |
 | `lyricsync.js` | `window.LYRICSYNC`: pro Apple-id `[YouTube-id, LRCLIB-id, [[Start, Stopp, Zeile, Wörter, Prüfsumme], …]]`. Keine Lyrics |
@@ -113,7 +114,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 ## Datenformate
 
 **Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat, Apple-id]`
-- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`) oder `"G"` (nur im Deck „German charts“, `german.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js`; das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`, das Deck „German charts“ die Menge `GERMAN`. Englische `"DE"`-Hits (z. B. Modern Talking) sind nur noch in „Charts – 50 years“.
+- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`) oder `"G"` (nur im Deck „German charts“, `german.js`) oder `"W"` (nur im Deck „Whitegirl“, `whitegirl.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js`; das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`, das Deck „German charts“ die Menge `GERMAN`, das Deck „Whitegirl“ die Menge `WHITEGIRL`. Englische `"DE"`-Hits (z. B. Modern Talking) sind nur noch in „Charts – 50 years“.
 - `german.js`: Jahr = Chart-Jahr; Monat nur, wenn Apples Veröffentlichungsdatum zum Jahr passt (bzw. ein Jahr früher liegt, dann zählt das frühere). Sonst `0`: 39 der 78 neuen Songs haben keinen Monat und fehlen im Modus Month/Year.
 - `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 492 von 515 haben einen Monat.
 - `playlist.js` wird nach `songs.js` geladen und hängt hinten an, damit die Indizes der Chart-Songs gleich bleiben. Jahr/Monat dort = Veröffentlichung von Album bzw. Single laut Apple Music; ausgegraute Spotify-Titel und Songs ohne Datum sind nicht drin.
@@ -181,7 +182,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
-- Decks „Charts – 50 years“, „German charts“ (154 deutschsprachige Songs, `german.js`), „US charts“, „Adrian's playlist“ (1.979 Songs, `playlist.js`) und „Hiphop & RnB“ (1.425 Songs, `hiphop.js`: Hip-Hop/R&B-Charthits 1979–heute + Rap aus Adrians Playlists ab ca. 5 Mio. monatlichen Hörern), jeweils mit Beschreibung.
+- Decks „Charts – 50 years“, „German charts“ (154 deutschsprachige Songs, `german.js`), „US charts“, „Adrian's playlist“ (1.979 Songs, `playlist.js`), „Hiphop & RnB“ (1.425 Songs, `hiphop.js`: Hip-Hop/R&B-Charthits 1979–heute + Rap aus Adrians Playlists ab ca. 5 Mio. monatlichen Hörern) und „Whitegirl“ (165 Mitsing-Pop-Songs, `whitegirl.js`), jeweils mit Beschreibung.
 - Team-Modus mit bis zu 4 Farbteams, Teamwahl am Platz, gemeinsamer Teamplatz im Spiel.
 - Musik robust: Warten statt Hängen bei Apple-Sperre, Songs ohne Vorschau werden vorab aussortiert.
 - Explicit-Versionen: jeder Song hat seine Apple-id (6. Feld), Songs ganz ohne Apple-Vorschau entfernt.

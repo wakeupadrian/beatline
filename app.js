@@ -62,16 +62,27 @@ const GERMAN = (() => {
   });
   return ids;
 })();
-// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts
+// Deck „Whitegirl“ (whitegirl.js): eigene Songs mit Charts-Feld "W" plus die über ihre Apple-id
+// gelisteten Songs aus den anderen Dateien (WHITEGIRL_FROM_DECKS).
+const WHITEGIRL = (() => {
+  const want = new Set(window.WHITEGIRL_FROM_DECKS || []), seen = new Set(), ids = new Set();
+  SONGS.forEach((s, i) => {
+    if (s[3] === 'W') ids.add(i);
+    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+  });
+  return ids;
+})();
+// Gehört Song i zum Deck? „A“ nur in Adrian's playlist, „H“ nur in Hiphop & RnB, „G“ nur in German charts, „W“ nur in Whitegirl
 function inDeck(market, s, i) {
   if (market === 'HIPHOP') return HIPHOP.has(i);
   if (market === 'DE') return GERMAN.has(i);
-  if (s[3] === 'H' || s[3] === 'G') return false;
+  if (market === 'WHITEGIRL') return WHITEGIRL.has(i);
+  if (s[3] === 'H' || s[3] === 'G' || s[3] === 'W') return false;
   if ((market === 'ADRIAN') !== (s[3] === 'A')) return false;
   if (market === 'US' && s[3] === 'DE') return false;
   return true;
 }
-const deckFamily = m => (m === 'ADRIAN' || m === 'HIPHOP' ? m : 'CHARTS');
+const deckFamily = m => (m === 'ADRIAN' || m === 'HIPHOP' || m === 'WHITEGIRL' ? m : 'CHARTS');
 const MIN_YEAR = Math.min(...SONGS.map(s => s[0]));
 const MAX_YEAR = Math.max(...SONGS.map(s => s[0]));
 const STORE = 'jg.state.v2';
@@ -81,7 +92,7 @@ function freshState() {
   return {
     screen: 'home',
     settings: {
-      teams: false, target: 10, market: 'ALL', from: MIN_YEAR, to: MAX_YEAR,
+      teams: false, target: 10, market: 'ALL', from: Math.min(...SONGS.filter((s, i) => inDeck('ALL', s, i)).map(s => s[0])), to: MAX_YEAR,
       players: [],
     },
     game: null,
@@ -1811,13 +1822,14 @@ function deckHtml(cov = null, spin = '') {
     <span class="platter"><span class="record"><span class="label" style="${spin}${cov ? `;background:url('${esc(cov)}') center/cover` : ''}">${cov ? '' : LABEL_ART}</span></span><span class="sheen"></span></span>${ARM}`;
 }
 
-const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB' };
+const MARKETS = { ALL: 'Charts – 50 years', DE: 'German charts', US: 'US charts', ADRIAN: "Adrian's playlist", HIPHOP: 'Hiphop & RnB', WHITEGIRL: 'Whitegirl' };
 const MARKET_INFO = {
   ALL: 'The biggest chart hits from Germany and the USA, from 1976 until today.',
   DE: 'German-language hits since 1976 – from Schlager and Neue Deutsche Welle to Deutschpop and Deutschrap.',
   US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
   ADRIAN: "Adrian's own Spotify playlist – mostly rap, from Playboi Carti and Ken Carson to Travis Scott.",
   HIPHOP: 'Hip-hop and R&B from 1979 until today – chart classics plus the biggest rap names from Adrian\'s playlists.',
+  WHITEGIRL: 'Pop to scream along to – from ABBA and Britney to Taylor Swift, Olivia Rodrigo and Sabrina Carpenter.',
 };
 function settingsSummary(st) {
   if (LYR.isLyrics()) return LYR.summary();
@@ -2016,6 +2028,7 @@ function roomSettingsModal() {
     ${SONGS.some(s => s[3] === 'A') ? `<div class="seg seg-more">
       <button class="${st.market === 'ADRIAN' ? 'sel' : ''}" data-act="set-market" data-v="ADRIAN">${MARKETS.ADRIAN}</button>
       ${HIPHOP.size ? `<button class="${st.market === 'HIPHOP' ? 'sel' : ''}" data-act="set-market" data-v="HIPHOP">${MARKETS.HIPHOP}</button>` : ''}
+      ${WHITEGIRL.size ? `<button class="${st.market === 'WHITEGIRL' ? 'sel' : ''}" data-act="set-market" data-v="WHITEGIRL">${MARKETS.WHITEGIRL}</button>` : ''}
     </div>` : ''}
     <div class="opts">
       <label class="lbl">Cards to win
