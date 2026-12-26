@@ -445,5 +445,6 @@ SONGS.push(
   [2026, "Don Toliver", "E85", "H", 1, 1871258330],
   [2026, "Drake", "Janice STFU", "H", 5, 6769568596],
   [2026, "Lil Baby", "Dead Fresh", "H", 7, 6790569133],
+  [2026, "Kanye West", "Out of My Mind", "H", 11, 6833936898],
   [2026, "Don Toliver", "MSG", "H", 12, 6842594061],
 );
