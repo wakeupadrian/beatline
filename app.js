@@ -172,7 +172,7 @@ const ZOOM_H = { game: 970, lyrics: 760, room: 900, home: 860 }; // room + home 
 const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
 let ZOOM = 1, zoomSig = '';
 function zoomHeight() { // gleiche Reihenfolge wie in render()
-  if (NET.role === 'guest' && !U.netReady) return ZOOM_H.home;
+  if (NET.blocked || (NET.role === 'guest' && !U.netReady)) return ZOOM_H.home;
   if (NET.role === 'local' && U.joinCode) return ZOOM_H.home;
   if (S.screen === 'game' && S.game) return S.game.mode === 'lyrics' ? ZOOM_H.lyrics : ZOOM_H.game;
   if (S.screen === 'home' && NET.role === 'local') return ZOOM_H.home;
@@ -201,7 +201,7 @@ function box(el) {
 }
 const ptX = e => e.clientX / ZOOM, ptY = e => e.clientY / ZOOM;
 
-function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
+function save() { if (NET.maySave) localStorage.setItem(STORE, JSON.stringify(S)); }
 function loadLocal() { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } }
 
 function toast(msg, kind = 'info') {
@@ -698,16 +698,20 @@ const ACTIONS = {
     fixTeams(S.settings);
     S.screen = 'room';
   },
-  'go-online'() {
+  async 'go-online'() {
     const name = PROFILE.name.trim();
     if (!name) { askName('go-online'); return; }
     U.modal = null;
-    S.game = null; S.screen = 'room';
+    if (await NET.hostElsewhere()) { toast('You already host a room in another tab. Close it first.', 'error'); return; }
+    if (NET.role !== 'local') return;   // doppelt getippt
+    S.game = null; S.screen = 'room'; S.kicked = [];
     S.settings.players = [{ name, avatar: PROFILE.avatar, cid: NET.cid }];
     fixTeams(S.settings);
     U.lastSig = null; U.notice = null;
-    try { NET.host(NET.newCode(), name, PROFILE.avatar); } catch (e) { toast(e.message, 'error'); }
+    NET.host(NET.newCode(), name, PROFILE.avatar);
+    render();
   },
+  'take-over'() { NET.takeOver(); },
   'join-room'() { joinRoom(U.netCode); },
   'join-link'() { joinRoom(U.joinCode); },
   'profile'() { U.modal = { kind: 'me' }; opened(); },
@@ -761,7 +765,10 @@ const ACTIONS = {
     const st = S.settings, m = U.modal;
     if (!m || m.i === 'new' || NET.role === 'guest') return;
     const P = st.players[m.i];
-    if (P && P.cid !== NET.cid && !(NET.role === 'local' && m.i === 0)) st.players.splice(m.i, 1);
+    if (P && P.cid !== NET.cid && !(NET.role === 'local' && m.i === 0)) {
+      st.players.splice(m.i, 1);
+      if (NET.role === 'host' && P.cid) S.kicked = [...(S.kicked || []), P.cid];   // bleibt für diesen Raum draußen (#39)
+    }
     U.modal = null; U.draft = null;
   },
   // Aufgedeckte Karte groß zeigen und anspielen
@@ -906,7 +913,7 @@ function joinRoom(raw) {
   stopMusic();
   U.joinCode = null;
   history.replaceState(null, '', location.pathname);
-  U.netReady = false; U.seenNotice = undefined; U.autoKey = null;
+  U.netReady = false; U.seenNotice = undefined; U.autoKey = null; U.noRoom = false;
   try { NET.join(code, name, PROFILE.avatar); } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -926,7 +933,8 @@ function leaveRoom() {
   S.game = null; S.screen = 'home';
   S.settings.players = [];
   U.modal = null; U.draft = null; U.seatN = 0;
-  U.netReady = false;
+  U.netReady = false; U.noRoom = false; U.hostAway = false;
+  clearTimeout(U.noRoomT); clearTimeout(U.hostGoneT);
   history.replaceState(null, '', location.pathname);
 }
 
@@ -1404,22 +1412,54 @@ function publicState() {
 function publishIfHost() {
   if (NET.role !== 'host' || NET.status !== 'online') return;
   const st = publicState();
-  const sig = JSON.stringify([st.screen, st.settings, st.game && { ...st.game, timerLeft: 0 }, U.notice]);
+  const kicked = S.kicked || [];
+  const sig = JSON.stringify([st.screen, st.settings, st.game && { ...st.game, timerLeft: 0 }, U.notice, kicked]);
   if (sig === U.lastSig) return;
   U.lastSig = sig;
-  NET.publishState({ S: st, notice: U.notice });
+  NET.publishState({ S: st, notice: U.notice, kicked });
 }
 
 function notify(cid, msg) { U.notice = { cid, msg, n: (U.notice ? U.notice.n : 0) + 1 }; }
 
 NET.on('connected', () => {
   if (NET.role === 'host') { U.lastSig = null; render(); }
-  else if (NET.role === 'guest') NET.hello();
+  else if (NET.role === 'guest') {
+    NET.hello();
+    // Verbunden, aber kein Stand vom Host: Den Raum gibt es nicht (oder nicht mehr)
+    clearTimeout(U.noRoomT);
+    if (!U.netReady) U.noRoomT = setTimeout(() => { if (NET.role === 'guest' && !U.netReady) { U.noRoom = true; render(); } }, NO_ROOM_MS);
+  }
 });
 NET.on('status', () => render());
+NET.on('fail', msg => toast(msg, 'error'));
+
+// Host weg oder wieder da (#39). Kurz warten: Lädt der Host nur neu, soll nichts aufblitzen.
+NET.on('hostGone', () => {
+  clearTimeout(U.hostGoneT);
+  if (NET.hostGone) U.hostGoneT = setTimeout(() => { U.hostAway = NET.hostGone; render(); }, 4000);
+  else { U.hostAway = false; render(); }
+});
+
+// Ein anderer Tab ist Host (#40): hier nichts mehr rechnen, speichern oder abspielen
+NET.on('blocked', () => {
+  stopMusic();
+  S = freshState();
+  U.modal = null; U.draft = null;
+  render();
+});
+NET.on('ready', takeover => {
+  if (!takeover) { if (S.game) resumeGame(); return; }
+  S = loadLocal();
+  if (NET.role === 'local') { S.game = null; S.screen = 'home'; }   // der andere Tab hat den Raum geschlossen
+  U.lastSig = null; U.notice = null; U.autoKey = null; U.seatN = 0;
+  resetTurnUi();
+  render();
+  resumeGame();
+});
 
 NET.on('hello', m => {
   if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
+  if ((S.kicked || []).includes(m.cid)) return;
   const name = String(m.name || '').trim().slice(0, 20) || 'Guest';
   const avatar = cleanAvatar(m.avatar);
   const list = S.settings.players;
@@ -1445,12 +1485,13 @@ NET.on('action', m => {
 NET.on('state', msg => {
   if (NET.role !== 'guest' || !msg) return;
   if (msg.closed) { toast('The host closed the room.', 'error'); leaveRoom(); render(); return; }
+  if (Array.isArray(msg.kicked) && msg.kicked.includes(NET.cid)) { toast('The host removed you from this room.', 'error'); leaveRoom(); render(); return; }
   if (!msg.S) return;
   const prev = S.game && U.netReady ? S.game : null;
   const prevKey = prev ? phaseKey(prev) : '';
   const first = !U.netReady;
   S = msg.S;
-  U.netReady = true;
+  U.netReady = true; U.noRoom = false;
   const g = S.game;
   if (g) {
     g.timerEnd = Date.now() + (g.timerLeft || 0);
@@ -1581,7 +1622,7 @@ function faceCard(id, cls = '', attrs = '', extra = '') {
 
 const STATUS_TXT = { online: 'connected', connecting: 'connecting …', offline: 'no connection', off: 'disconnected' };
 function roomChip() {
-  if (NET.role === 'local') return '';
+  if (NET.role === 'local' || NET.blocked) return '';
   return `<span class="room-chip ${NET.status}"><span class="net-dot"></span><span class="rc-x">Room</span>${esc(NET.room)}<span class="rc-x">${NET.role === 'host' ? '· Host' : ''}</span></span>`;
 }
 
@@ -1610,7 +1651,8 @@ function settingsPop() {
 const onHome = () => NET.role === 'local' && !U.joinCode && S.screen === 'home';
 function header() {
   let btn = '';
-  if (NET.role !== 'local' && S.screen !== 'game') btn = `<button class="ghost small" data-act="leave-room">Leave room</button>`;
+  if (NET.blocked) btn = '';
+  else if (NET.role !== 'local' && S.screen !== 'game') btn = `<button class="ghost small" data-act="leave-room">Leave room</button>`;
   else if (S.screen === 'game') btn = `<button class="ghost small" data-act="${NET.role === 'guest' ? 'leave-room' : 'quit'}">${NET.role === 'guest' ? 'Leave room' : 'End game'}</button>`;
   else if (S.screen === 'room' || U.joinCode) btn = `<button class="ghost small" data-act="back-home">Back</button>`;
   const dark = theme === 'dark', home = onHome();
@@ -1619,6 +1661,7 @@ function header() {
   return `<header class="top ${home ? 'top-home' : ''}">
     <div class="brand">${LOGO}<span class="brand-name">Beatline</span></div>
     <div class="top-right">${me}${roomChip()}${btn}<button class="icon ghost theme-btn ${U.settingsOpen ? 'on' : ''}" data-act="settings" title="Settings" aria-label="Settings">${ICONS.settings}</button><button class="icon ghost theme-btn" data-act="theme" title="${dark ? 'Light mode' : 'Dark mode'}" aria-label="${dark ? 'Light mode' : 'Dark mode'}">${dark ? ICONS.sun : ICONS.moon}</button></div>
+    ${NET.role === 'guest' && U.netReady && U.hostAway ? '<p class="net-bar" role="status"><b>The host is offline.</b> The game goes on as soon as they are back.</p>' : ''}
   </header>${settingsPop()}`;
 }
 
@@ -1816,7 +1859,26 @@ function joinView() {
   </main>`;
 }
 
+// Dieser Browser ist in einem anderen Tab schon Host (#40)
+function blockedView() {
+  return `<main class="join-page"><section class="panel pcard">
+    <h2>Game is open in another tab</h2>
+    <p>Close the other tab to go on here, or switch right away.</p>
+    <button class="primary big" data-act="take-over">Play here instead</button>
+  </section></main>`;
+}
+
+const NO_ROOM_MS = 10_000;
 function connectingView() {
+  if (U.noRoom && NET.status === 'online') {
+    return `<main class="join-page"><section class="panel pcard">
+      <span class="join-code-lbl">Room</span>
+      <div class="join-code">${esc(NET.room)}</div>
+      <h2>Room not found</h2>
+      <p class="muted">Check the code, or ask your host for a new invite link.</p>
+      <button class="primary big" data-act="leave-room">Back</button>
+    </section></main>`;
+  }
   return `<main class="join-page"><section class="panel pcard">
     <span class="join-code-lbl">Room</span>
     <div class="join-code">${esc(NET.room)}</div>
@@ -2546,7 +2608,8 @@ function render() {
   if (U.drag || U.tdrag) { U.renderPending = true; return; }
   fitZoom();
   let view;
-  if (NET.role === 'guest' && !U.netReady) view = connectingView();
+  if (NET.blocked) view = blockedView();
+  else if (NET.role === 'guest' && !U.netReady) view = connectingView();
   else if (NET.role === 'local' && U.joinCode) view = joinView();
   else if (S.screen === 'game' && S.game) view = gameView();
   else if (S.screen === 'over' && S.game) view = overView();
@@ -2571,6 +2634,11 @@ function render() {
 }
 
 // ---------- Start ----------
+// Laufende Partie nach dem Laden fortsetzen
+function resumeGame() {
+  if (NET.role === 'guest' || !S.game || S.screen !== 'game') return;
+  if (S.game.mode === 'lyrics') LYR.resume(); else prepareTrack(S.game.current);
+}
 (function init() {
   addEventListener('resize', () => { if (!U.drag && !U.tdrag) fitZoom(); });
   const q = new URLSearchParams(location.search);
@@ -2581,9 +2649,7 @@ function render() {
     try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
   }
   render();
-  if (NET.role !== 'guest' && S.game && S.screen === 'game') {
-    if (S.game.mode === 'lyrics') LYR.resume(); else prepareTrack(S.game.current);
-  }
+  if (NET.role === 'local') resumeGame();   // als Host erst, wenn feststeht, dass kein anderer Tab spielt („ready“)
   if (U.joinCode && !PROFILE.name.trim()) { const el = $('#me-name'); if (el) el.focus(); }
 
 })();

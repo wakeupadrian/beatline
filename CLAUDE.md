@@ -150,11 +150,15 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 
 ## Online-Modus (`net.js`)
 
-- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile, Spielstände und offene Räume verloren). Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
+- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello,host}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile, Spielstände und offene Räume verloren). Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
 - **Host** rechnet das Spiel, abonniert `act` + `hello`, veröffentlicht den Stand als retained `state` (`publicState()`: Stapel nur als Anzahl, verdeckte Karte als `-1`, damit Gäste nichts sehen).
 - **Gast** abonniert nur `state`, schickt Züge über `act` und meldet sich mit `hello {cid, name, avatar}`.
 - **Songdaten kommen vom Host:** `publicState()` schickt in `game.songs` die Song-Zeilen aller Karten mit, die Gäste sehen dürfen (Zeitstrahlen, aufgedeckte Karte; die verdeckte nie). Gäste lesen Karten über `songOf(id)` daraus statt aus ihrer eigenen `SONGS`-Liste. Grund: Die Karten-id ist ein Index; hat ein Gerät eine andere Version von `songs.js`/`playlist.js` geladen (z. B. alter Tab oder Songs entfernt), zeigte der Gast sonst falsche Titel, Interpreten und Jahre.
 - `cid` = zufällige Geräte-id in `localStorage['jg.cid']`; Rolle/Raum in `jg.net`, damit Neuladen wieder in den Raum führt.
+- **Host weg** (#39): Der Host meldet sich auf `host` an (`{on:true}`, retained) und hinterlegt dort als MQTT-„Last Will“ `{on:false}`. Gäste zeigen nach 4 s den Balken „The host is offline“ (`U.hostAway`). Kommt die Abmeldung einer alten Verbindung verspätet an, stellt der Host sie selbst richtig.
+- **Entfernte Gäste** (#39): `S.kicked` (Geräte-ids, gilt bis zum nächsten neuen Raum) geht mit jedem `state` raus; wer drinsteht, landet mit Hinweis auf dem Startbildschirm, sein `hello` wird ignoriert.
+- **„Room not found“** (#39): verbunden, aber 10 s lang kein Stand vom Host (`NO_ROOM_MS`).
+- **Nur ein Host-Tab** (#40): Host ist der Tab mit dem Web Lock `jg.host` (`claimHost()`). Weitere Tabs zeigen `blockedView()`, senden und speichern nichts (`NET.maySave`) und übernehmen den Stand aus dem localStorage, sobald der erste zu ist oder per „Play here instead“. Als Host läuft eine gespeicherte Partie erst nach dem Ereignis `ready` weiter.
 - Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
 - Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
 
@@ -199,6 +203,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16), nur Hook-Zeilen (#17).
 - Beide Modi: Startspieler wird am Tisch ausgelost (#22), „Next“ nur für den nächsten Spieler oder den Host (#21).
 - Neues Design auf allen Seiten (#26): dunkel als Standard, Logo „das b“, Profil als Knopf oben rechts, Vorschaubild für geteilte Links (`preview.jpg`).
+- Online: Gäste sehen, wenn der Host weg ist oder sie entfernt wurden, falsche Codes enden mit „Room not found“ (#39), pro Browser ist nur ein Tab Host (#40).
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.

@@ -490,6 +490,8 @@ button.tgap.has { cursor: pointer; }
 .room-chip.online .net-dot { background: #2f8f5b; box-shadow: 0 0 0 3px rgba(47,143,91,.2); }
 .room-chip.connecting .net-dot { background: #e8b10c; animation: blink 1s infinite; }
 .room-chip.offline .net-dot { background: var(--bad); }
+.top:has(.net-bar) { flex-wrap: wrap; }
+.net-bar { flex: 0 0 100%; margin: 0; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--bad); background: var(--bad-bg); font-size: 14px; text-align: center; }
 @keyframes blink { 50% { opacity: .3; } }
 code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
 .tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 99px; background: var(--tag-bg); color: var(--ink-2); align-self: center; }
