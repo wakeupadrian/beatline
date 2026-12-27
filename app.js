@@ -125,9 +125,45 @@ function freshState() {
     game: null,
   };
 }
-let S = (() => { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } })();
-if (!S.settings) S = freshState();
-localStorage.removeItem('jg.state.v1');
+// Karten-ids sind Indizes in SONGS. Der Spielstand merkt sich darum die Songliste, zu der er gehört: Anzahl + Prüfsumme.
+// Verglichen wird nur der Anfang der Liste – hinten angehängte Songs ändern keine Indizes und stören nicht.
+function songVer(n = SONGS.length) {
+  let h = 0;
+  for (let i = 0; i < n; i++) {
+    const k = SONGS[i][1] + '|' + SONGS[i][2];
+    for (let j = 0; j < k.length; j++) h = (h * 31 + k.charCodeAt(j)) | 0;
+  }
+  return `${n}:${h}`;
+}
+const SONG_VER = songVer();
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+// Passt die gespeicherte Partie zur heutigen Songliste? Stände ohne Version (vor #42): wenigstens müssen alle Karten existieren.
+function gameUsable(g, ver) {
+  if (!isObj(g) || !Array.isArray(g.players) || !g.players.length || !Array.isArray(g.deck) || !Array.isArray(g.discard) || !Array.isArray(g.log)) return false;
+  const lists = g.players.map(P => isObj(P) && (g.mode === 'lyrics' ? P.cards : P.timeline));
+  if (!lists.every(Array.isArray) || !g.players[g.turn]) return false;
+  if (ver) {
+    const n = parseInt(ver, 10);
+    if (!(n <= SONGS.length) || songVer(n) !== ver) return false;
+  }
+  const res = g.result || {};
+  const ids = [...g.deck, ...g.discard, ...lists.flat(), ...g.players.map(P => P.start), g.current, res.cardId, ...(res.snap || [])];
+  return ids.every(id => id === null || id === undefined || !!SONGS[id]);
+}
+let droppedGame = false;   // gespeicherte Partie verworfen: init() sagt Bescheid
+function loadLocal() {
+  let s = null;
+  try { s = JSON.parse(LS.get(STORE)); } catch { /* unlesbar: von vorn */ }
+  if (!isObj(s) || !isObj(s.settings)) return freshState();
+  s.settings = { ...freshState().settings, ...s.settings };
+  if (!Array.isArray(s.settings.players)) s.settings.players = [];
+  if (s.game && !gameUsable(s.game, s.songVer)) { s.game = null; droppedGame = true; }
+  if (!s.game && (s.screen === 'game' || s.screen === 'over')) s.screen = NET.role === 'host' ? 'room' : 'home';
+  delete s.songVer;
+  return s;
+}
+let S = loadLocal();
+LS.del('jg.state.v1');
 
 // Nur für die Oberfläche, wird nicht gespeichert
 const U = {
@@ -152,6 +188,10 @@ const U = {
   renderPending: false,
   settle: false,        // kleine Einrast-Animation nach dem Ablegen
   tdrag: null,          // Token wird gerade gezogen
+  picked: false,        // eigene Karte angetippt: jetzt eine Lücke wählen
+  focusNext: null,      // Selektor, der nach dem nächsten Zeichnen den Fokus bekommt (nur Tastatur)
+  lastAct: null,        // zuletzt benutzter Knopf (Safari fokussiert Knöpfe beim Klicken nicht)
+  dialogs: [],          // offene Fenster: { name, back: Selektor, der den Fokus danach zurückbekommt }
   covers: {},           // cardId -> Cover-Adresse | null
   revealing: null,      // Ergebnis, das gerade aufgedeckt wird
   revealed: null,
@@ -166,10 +206,22 @@ const U = {
 // ---------- Seiten-Zoom ----------
 // Statt Cmd +/– passt sich die Seite selbst ans Fenster an: Jede Ansicht braucht etwa ZOOM_H px Höhe
 // (gemessen bei Zoom 1, Spiel: beim Legen bis Unterkante Eingabefelder). Zu niedrige Fenster (Laptop, iPad quer)
-// werden verkleinert, große Monitore vergrößert. Schmale Fenster (Handy hochkant) behalten ihr eigenes Layout
+// werden verkleinert, große Monitore vergrößert. Handys (hochkant und quer) behalten ihr eigenes Layout
 // aus style.css ohne Zoom. Wird bei jedem render() und bei Größenänderung neu berechnet.
 const ZOOM_H = { game: 970, lyrics: 760, room: 900, home: 860 }; // room + home inkl. Suchleiste „Is my song in Beatline?“; lyrics = Lyrics-Spielansicht (füllt das Fenster selbst)
-const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4, ZOOM_PHONE = 760;
+const ZOOM_W = 1280, ZOOM_MIN = 0.6, ZOOM_MAX = 1.4;
+// Handy hochkant und quer: eigenes Layout ohne Zoom. Dieselbe Bedingung steht in style.css an jedem Handy-Block.
+const PHONE = matchMedia('(max-width: 760px), (max-width: 1000px) and (max-height: 500px)');
+// Hat jemand im Browser gezoomt (Cmd +)? outerWidth bleibt dabei gleich, innerWidth schrumpft. Nur echte Zoomstufen zählen,
+// sonst hielte man auch eine Seitenleiste oder die Entwicklertools für Zoom. Safari meldet den Zoom nicht in devicePixelRatio.
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.85, 0.9, 1.1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3];
+function browserZoom() {
+  const r = outerWidth / innerWidth;
+  const step = ZOOM_STEPS.reduce((a, b) => (Math.abs(r - b) < Math.abs(r - a) ? b : a), 1);
+  if (step === 1 || Math.abs(r / step - 1) > 0.03) return 1;
+  const base = devicePixelRatio / step * 4;   // ohne Zoom ist devicePixelRatio ein Vielfaches von 0,25
+  return window.GestureEvent || Math.abs(base - Math.round(base)) < 0.08 ? step : 1;
+}
 let ZOOM = 1, zoomSig = '';
 function zoomHeight() { // gleiche Reihenfolge wie in render()
   if (NET.role === 'guest' && !U.netReady) return ZOOM_H.home;
@@ -180,7 +232,9 @@ function zoomHeight() { // gleiche Reihenfolge wie in render()
 }
 function fitZoom() {
   const w = innerWidth, h = innerHeight; // Bildschirm-px, hängen nicht vom CSS-Zoom ab
-  let z = w <= ZOOM_PHONE ? 1 : Math.min(h / zoomHeight(), Math.max(zoomHeight() === ZOOM_H.home && w >= 1100 ? 0 : 1, w / ZOOM_W));   // Startbildschirm quer: Text und Platte brauchen immer 1280 px nebeneinander
+  // Einpassen ins Fenster, wie es ohne Browser-Zoom wäre: Sonst rechnete die Seite jede Vergrößerung wieder heraus
+  const bz = browserZoom(), fw = w * bz, fh = h * bz;
+  let z = PHONE.matches ? 1 : Math.min(fh / zoomHeight(), Math.max(zoomHeight() === ZOOM_H.home && fw >= 1100 ? 0 : 1, fw / ZOOM_W));   // Startbildschirm quer: Text und Platte brauchen immer 1280 px nebeneinander
   z = Math.floor(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z)) * 100 + 1e-6) / 100;   // abrunden, sonst ragt die Seite ein paar px aus dem Fenster
   const sig = `${z}|${w}|${h}`;
   if (sig === zoomSig) return;
@@ -201,11 +255,11 @@ function box(el) {
 }
 const ptX = e => e.clientX / ZOOM, ptY = e => e.clientY / ZOOM;
 
-function save() { if (NET.role !== 'guest') localStorage.setItem(STORE, JSON.stringify(S)); }
-function loadLocal() { try { return JSON.parse(localStorage.getItem(STORE)) || freshState(); } catch { return freshState(); } }
+function save() { if (NET.role !== 'guest') LS.set(STORE, JSON.stringify({ ...S, songVer: SONG_VER })); }
 
 function toast(msg, kind = 'info') {
   U.toast = { msg, kind, at: Date.now() };
+  say(msg);
   render();
   const at = U.toast.at;
   setTimeout(() => { if (U.toast && U.toast.at === at) { U.toast = null; render(); } }, 4200);
@@ -378,7 +432,7 @@ function drawSpin() {
 }
 
 function resetTurnUi() {
-  U.pending = null; U.guess = { t: '', a: '' }; U.settle = false;
+  U.pending = null; U.guess = { t: '', a: '' }; U.settle = false; U.picked = false;
 }
 
 function checkWinner(preferIdx) {
@@ -428,7 +482,7 @@ function nextAfterStart() {
 // Normaler Zug: Position + Titel + Interpret einloggen
 function loginPlace(guess) {
   const g = S.game;
-  if (g.slot === null) return 'Drag the card into your timeline first.';
+  if (g.slot === null) return 'Place the card in your timeline first.';
   const c = card(g.current);
   g.guess = { t: String(guess.t || '').trim().slice(0, 120), a: String(guess.a || '').trim().slice(0, 120) };
   g.check = MATCH.check(g.guess, c.a, c.t);
@@ -618,7 +672,7 @@ async function playCurrent(fromStart, quiet) {
 }
 
 const VOL_KEY = 'jg.volume';
-let volume = (() => { const v = parseFloat(localStorage.getItem(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
+let volume = (() => { const v = parseFloat(LS.get(VOL_KEY)); return isFinite(v) ? v : 0.8; })();
 MUSIC.setVolume(volume);
 SFX.onDuck((f, ms) => { MUSIC.duck(f, ms); LYR.duck(f, ms); });
 
@@ -648,7 +702,7 @@ function setVolume(v, live) {
   if (volume > 0) U.lastVolume = volume;
   MUSIC.setVolume(volume);
   LYR.setVolume(volume);
-  localStorage.setItem(VOL_KEY, String(volume));
+  LS.set(VOL_KEY, String(volume));
   if (live) {
     // ohne kompletten Neuaufbau, damit der Regler beim Ziehen nicht springt
     document.querySelectorAll('.vol[data-kind="song"]').forEach(el => {
@@ -840,9 +894,16 @@ const ACTIONS = {
   'next-start'() { game('next-start'); },
 
   // Zug
-  'slot'(el) {
+  // Eigene Karte ohne Ziehen legen: antippen (oder Enter), dann eine Lücke antippen
+  'card-pick'(el, kbd) {
+    const g = S.game;
+    if (!g || g.phase !== 'place' || !controls(g.turn)) return;
+    U.picked = !U.picked;
+    if (kbd && U.picked) U.focusNext = '.front button.tgap';
+  },
+  'slot'(el, kbd) {
     const g = S.game, i = +el.dataset.i;
-    if (g.phase === 'place') { game('slot', { i }); return; }
+    if (g.phase === 'place') { U.picked = false; if (kbd) U.focusNext = '#guess-t'; game('slot', { i }); return; }
     if (g.phase === 'tokens' && U.pending !== null) { const p = U.pending; U.pending = null; game('token', { p, i }); }
   },
   'login'() { game('login', { t: U.guess.t, a: U.guess.a }); },
@@ -1015,7 +1076,8 @@ document.addEventListener('click', async e => {
   if (!fn) return;
   e.preventDefault();
   if (NET.role === 'guest' && HOST_ONLY.has(el.dataset.act)) return;
-  await fn(el);
+  U.lastAct = focusSel(el);
+  await fn(el, e.detail === 0);   // detail 0 = per Tastatur ausgelöst
   render();
 });
 
@@ -1052,7 +1114,17 @@ document.addEventListener('change', e => {
   render();
 });
 document.addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('.tcard[data-act="song"]')) { e.preventDefault(); e.target.click(); return; }
+  if (e.key === 'Tab') { trapTab(e); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches) {
+    if (e.target.matches('.tcard[data-act]')) { e.preventDefault(); e.target.click(); return; }
+    if (e.target.matches('[data-drag="token"]')) {   // Maus und Finger laufen über pointerdown
+      e.preventDefault();
+      ACTIONS['token-select'](e.target);
+      if (U.pending !== null) U.focusNext = '.front button.tgap[data-act="slot"]';
+      render(); return;
+    }
+  }
+  if (e.key === 'Escape' && !U.settingsOpen && !U.modal && !U.picker && (U.picked || U.pending !== null)) { U.picked = false; U.pending = null; render(); return; }
   if (e.key === 'Escape' && (U.settingsOpen || U.modal || U.picker)) {
     if (U.picker) U.picker = null; else if (U.modal) { U.modal = null; U.draft = null; } else U.settingsOpen = false;
     render(); return;
@@ -1090,8 +1162,28 @@ document.addEventListener('pointerdown', e => {
   const src = e.target.closest('[data-drag="card"]');
   if (!src || g.phase !== 'place' || !controls(g.turn)) return;
   e.preventDefault();
-  startDrag(src, e);
+  armDrag(e);
 });
+
+// Erst ab ein paar px Bewegung wird gezogen. Ohne Bewegung ist es ein Antippen, das macht der Klick („card-pick“).
+function armDrag(down) {
+  const stop = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', stop);
+    document.removeEventListener('pointercancel', stop);
+  };
+  const move = e => {
+    if (Math.hypot(ptX(e) - ptX(down), ptY(e) - ptY(down)) < 5) return;
+    stop();
+    const g = S.game, src = document.querySelector('.front [data-drag="card"]');   // neu suchen: dazwischen kann neu gezeichnet worden sein
+    if (!src || !g || g.phase !== 'place' || !controls(g.turn)) return;
+    startDrag(src, down);
+    dragMove(e);
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', stop);
+  document.addEventListener('pointercancel', stop);
+}
 
 function realCards(tl) { return [...tl.querySelectorAll(':scope > [data-idx]')]; }
 
@@ -1109,13 +1201,17 @@ function inZone(x, y) {
 function startDrag(src, e) {
   const tl = document.querySelector('.timeline[data-drop]');
   if (!tl) return;
+  // Angetippte Karte wird doch gezogen: Lücken-Knöpfe wieder weg
+  U.picked = false;
+  tl.classList.remove('tok-open');
+  tl.querySelectorAll('.tgap').forEach(el => el.remove());
   const r = box(src);
   const w = src.offsetWidth, h = src.offsetHeight;
   const home = { left: r.left + r.width / 2 - w / 2, top: r.top + r.height / 2 - h / 2, width: w, height: h };
   const ghost = src.cloneNode(true);
   ghost.classList.remove('hand-card', 'settle', 'in-tl');
   ghost.classList.add('ghost-card');
-  ghost.removeAttribute('data-drag');
+  ['data-drag', 'data-act', 'role', 'tabindex'].forEach(a => ghost.removeAttribute(a));
   ghost.removeAttribute('style');
   Object.assign(ghost.style, { left: home.left + 'px', top: home.top + 'px', width: w + 'px', height: h + 'px' });
   ghost.style.setProperty('--cw', w + 'px');
@@ -1127,7 +1223,7 @@ function startDrag(src, e) {
     // Die Karte im Zeitstrahl wird selbst zum Platzhalter – nichts rutscht beim Anfassen
     ph = src;
     ph.className = 'tcard placeholder';
-    ph.removeAttribute('data-drag');
+    ph.removeAttribute('data-drag'); ph.removeAttribute('data-act');
     ph.innerHTML = '';
     idx = S.game.slot;
   } else {
@@ -1495,11 +1591,11 @@ setInterval(() => {
 
 // ---------- Hell / Dunkel ----------
 const THEME_KEY = 'jg.theme';
-let theme = localStorage.getItem(THEME_KEY) || 'dark';   // das Design ist dunkel gedacht, hell nur auf Wunsch
+let theme = LS.get(THEME_KEY) || 'dark';   // das Design ist dunkel gedacht, hell nur auf Wunsch
 document.documentElement.dataset.theme = theme;
 ACTIONS.theme = () => {
   theme = theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem(THEME_KEY, theme);
+  LS.set(THEME_KEY, theme);
   document.documentElement.dataset.theme = theme;
 };
 
@@ -1541,7 +1637,12 @@ async function pumpCovers() {
 const phaseDelay = (ms, off = 0) => `animation-delay:-${(((performance.now() + off) % ms) / 1000).toFixed(2)}s`;
 
 // ---------- Ansichten ----------
-const initials = n => n.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
+// Erstes sichtbares Zeichen: Ein Emoji besteht aus mehreren Code-Einheiten und darf nicht zerschnitten werden
+const firstChar = (() => {
+  const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter() : null;
+  return w => (seg ? (seg.segment(w)[Symbol.iterator]().next().value || {}).segment : [...w][0]) || '';
+})();
+const initials = n => n.trim().split(/\s+/).slice(0, 2).map(firstChar).join('').toUpperCase();
 
 function vinylSvg(size, spin) {
   return `<svg class="vinyl ${spin ? 'spin' : ''}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
@@ -1625,9 +1726,12 @@ function header() {
 // ---------- Profil & Profilbilder ----------
 // Bilder kommen aus avatars.js (window.AVATARS). Gespeichert wird nur die id.
 const PROFILE_KEY = 'jg.profile';
-let PROFILE = (() => { try { return JSON.parse(localStorage.getItem(PROFILE_KEY)); } catch { return null; } })()
-  || { name: localStorage.getItem('jg.name') || '', avatar: null };
-function saveProfile() { localStorage.setItem(PROFILE_KEY, JSON.stringify(PROFILE)); }
+let PROFILE = (() => {
+  let p = null;
+  try { p = JSON.parse(LS.get(PROFILE_KEY)); } catch { /* unlesbar: leeres Profil */ }
+  return isObj(p) ? { ...p, name: String(p.name || '') } : { name: LS.get('jg.name') || '', avatar: null };
+})();
+function saveProfile() { LS.set(PROFILE_KEY, JSON.stringify(PROFILE)); }
 const POOL = () => (Array.isArray(window.AVATARS) ? window.AVATARS : []);
 const avatarSrc = id => { const a = id ? POOL().find(x => x.id === id) : null; return a ? a.src : null; };
 const cleanAvatar = id => (typeof id === 'string' && avatarSrc(id) ? id : null);
@@ -1743,26 +1847,29 @@ function homeModals() {
 // ---------- Song-Suche: „Is my song in Beatline?“ (Start und Warteraum) ----------
 // Sucht in allen Decks. Gleicher Song in mehreren Decks (z. B. Charts und Adrian's playlist) = eine Zeile.
 let SONG_INDEX = null;
+// MATCH.norm lässt nur a–z und Ziffern übrig. Andere Schriften (arabisch, kyrillisch, japanisch …) behalten hier ihre Zeichen.
+const songNorm = (s, brackets) => MATCH.norm(s, brackets)
+  || (/[^\u0000-\u024f\u2000-\u206f]/.test(s) ? s.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '') : '');
 function songIndex() {
   if (SONG_INDEX) return SONG_INDEX;
   const byKey = new Map();
   SONGS.forEach((s, i) => {
-    const key = MATCH.norm(s[2], true) + '|' + MATCH.norm(s[1]);
+    const t = songNorm(s[2]), a = songNorm(s[1]), key = songNorm(s[2], true) + '|' + a;
     let e = byKey.get(key);
-    if (!e) { e = { title: s[2], artist: s[1], year: s[0], hay: MATCH.norm(s[2]) + '|' + MATCH.norm(s[1]), t: MATCH.norm(s[2]), decks: new Set() }; byKey.set(key, e); }
+    if (!e) { e = { title: s[2], artist: s[1], year: s[0], hay: t + '|' + a, t, a, decks: new Set() }; byKey.set(key, e); }
     Object.keys(MARKETS).forEach(m => { if (m !== 'MIX' && inDeck(m, s, i)) e.decks.add(m); });   // im Mix ist jeder Song
   });
   SONG_INDEX = [...byKey.values()];
   return SONG_INDEX;
 }
-const songWords = q => q.split(/\s+/).map(w => MATCH.norm(w)).filter(Boolean);
-// Jedes getippte Wort muss in Titel oder Interpret vorkommen. Titel, die mit der Eingabe beginnen, zuerst.
+const songWords = q => q.split(/\s+/).map(w => songNorm(w)).filter(Boolean);
+// Jedes getippte Wort muss in Titel oder Interpret vorkommen. Genaue Treffer zuerst, dann Titel, die mit der Eingabe beginnen.
 function findSongs(q) {
   const words = songWords(q);
-  if (!words.length || words.join('').length < 3) return null;
+  if (!words.length || words.join('').length < 2) return null;
   const joined = words.join('');
   return songIndex().filter(e => words.every(w => e.hay.includes(w)))
-    .map(e => ({ e, r: e.t.startsWith(joined) ? 0 : e.hay.includes(joined) ? 1 : 2 }))
+    .map(e => ({ e, r: e.t === joined || e.a === joined ? 0 : e.t.startsWith(joined) ? 1 : e.hay.includes(joined) ? 2 : 3 }))
     .sort((a, b) => a.r - b.r || a.e.year - b.e.year)
     .map(x => x.e);
 }
@@ -1794,7 +1901,7 @@ function wishBox(q, lead) {
 // Wunsch über den MQTT-Broker an uns Devs; eine GitHub Action schreibt ihn in SONGWUENSCHE.md
 function suggestSong() {
   const q = (U.songQ || '').replace(/\s+/g, ' ').trim().slice(0, 120), key = wishKey(q);
-  if (U.songBusy || key.length < 3 || U.songSent.has(key)) return;
+  if (U.songBusy || key.length < 2 || U.songSent.has(key)) return;
   if (U.songSent.size >= 10) { toast('That is enough wishes for now – thanks!'); return; }
   U.songBusy = true;
   render();
@@ -2079,7 +2186,7 @@ function rulesHtml() {
   return `<div class="rules-body">
     <p><b>Goal:</b> Be the first to get the set number of cards (default 10) into your timeline – your start card counts. You don't need the exact year, only whether a song is older or newer than the others.</p>
     <p><b>Start:</b> The order is drawn at random, then it goes clockwise. Everyone starts with 1 token and a face-down start card. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed and starts your timeline.</p>
-    <p><b>Your turn:</b> Listen, drag the card into your timeline, type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
+    <p><b>Your turn:</b> Listen, drag the card into your timeline (or tap it, then tap a gap), type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
     <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back. Don't want to place one? Tap <b>No token</b> – once everyone with a token has done that, the card is revealed right away.</p>
     <p><b>Reveal:</b> If you're right, you keep the card. If you're wrong and a token is right, its owner gets the card. Otherwise it's discarded. Placed tokens are always gone afterwards – right or wrong. Tokens can only be used for this.</p>
     <p><b>Same year</b> as a card in the timeline? Then it may go right before or after it.</p>
@@ -2249,12 +2356,16 @@ function frontTimeline(g) {
   const place = phase === 'place';
   const mine = controls(g.turn);
   const tokOpen = phase === 'tokens' && U.pending !== null;
+  const picking = place && mine && U.picked;
+  const gapName = i => (i === 0 ? `before ${dateLabel(tl[0])}` : i === tl.length ? `after ${dateLabel(tl[i - 1])}` : `between ${dateLabel(tl[i - 1])} and ${dateLabel(tl[i])}`);
   let html = '';
   for (let i = 0; i <= tl.length; i++) {
     if (g.slot === i) {
       html += place && mine
-        ? backCard(`in-tl draggable ${U.settle ? 'settle' : ''}`, 'data-drag="card" title="Drag to move"')
+        ? backCard(`in-tl draggable ${picking ? 'picked' : ''} ${U.settle ? 'settle' : ''}`, `data-drag="card" data-act="card-pick" role="button" tabindex="0" aria-pressed="${picking}" title="Drag to move, or tap and pick a gap" aria-label="Your face-down card, placed ${gapName(i)}. Move it"`)
         : backCard(place ? `in-tl ${U.settle ? 'settle' : ''}` : 'locked');
+    } else if (picking) {
+      html += `<button class="tgap" data-act="slot" data-i="${i}" aria-label="Place card ${gapName(i)}"><span class="drop"></span></button>`;
     } else if (phase === 'tokens') {
       const ch = g.challenges.find(c => c.slot === i);
       if (ch) {
@@ -2264,13 +2375,13 @@ function frontTimeline(g) {
           : `<div class="tgap has" data-gap="${i}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${ini}</span></div>`;
       } else {
         html += tokOpen
-          ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Place token here"><span class="drop"></span></button>`
+          ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Place token ${gapName(i)}"><span class="drop"></span></button>`
           : `<div class="tgap" data-gap="${i}"><span class="drop"></span></div>`;
       }
     }
     if (i < tl.length) html += `<div class="slot" data-idx="${i}">${faceCard(tl[i])}</div>`;
   }
-  return `<div class="timeline ${tokOpen ? 'tok-open' : ''}" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
+  return `<div class="timeline ${tokOpen || picking ? 'tok-open' : ''}" ${place && mine ? 'data-drop' : ''}>${html}</div>`;
 }
 
 function frontControls(g) {
@@ -2285,8 +2396,10 @@ function frontControls(g) {
         : `<div class="foot-main"><p><b>${esc(A.name)}</b> is guessing their start card …</p></div>`;
     case 'place': {
       if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> is placing the card – get your token ready (${secs} s).</p></div>`;
-      return `<div class="foot-main"><p>${g.slot === null
-        ? '<b>Drag the card into your timeline.</b>'
+      return `<div class="foot-main"><p>${U.picked
+        ? '<b>Now tap the gap</b> where the card belongs.'
+        : g.slot === null
+        ? '<b>Drag the card into your timeline</b> – or tap it, then tap a gap.'
         : '<b>Good spot?</b> You can still move it.'}</p>
         ${guessInputs('login', 'Log in', g.slot === null)}</div>`;
     }
@@ -2328,7 +2441,7 @@ function handHtml(g) {
   const inHand = g.phase === 'place' && g.slot === null;
   const mine = controls(g.turn);
   const c = !inHand ? '' : mine
-    ? backCard('hand-card draggable', `data-drag="card" title="Drag me into your timeline" style="${phaseDelay(2600)}"`)
+    ? backCard(`hand-card draggable ${U.picked ? 'picked' : ''}`, `data-drag="card" data-act="card-pick" role="button" tabindex="0" aria-pressed="${U.picked}" title="Drag me into your timeline, or tap me and pick a gap" aria-label="Your face-down card. Choose a gap in your timeline" style="${phaseDelay(2600)}"`)
     : backCard('hand-card');
   return `<div class="hand">${c}</div>`;
 }
@@ -2346,7 +2459,7 @@ function tokenTray(g) {
     const show = Math.min(n, 4);
     for (let j = 0; j < show; j++) {
       const top = j === show - 1;
-      stack += `<span class="chip big ${top && can ? 'drag-me' : ''} ${top && U.pending === i ? 'sel' : ''}" style="--j:${j};${top && can ? phaseDelay(1500) : ''}" ${top && can ? `data-drag="token" data-p="${i}" title="Drag into a gap"` : ''}>${ini}</span>`;
+      stack += `<span class="chip big ${top && can ? 'drag-me' : ''} ${top && U.pending === i ? 'sel' : ''}" style="--j:${j};${top && can ? phaseDelay(1500) : ''}" ${top && can ? `data-drag="token" data-p="${i}" role="button" tabindex="0" aria-pressed="${U.pending === i}" title="Drag into a gap, or tap and pick a gap" aria-label="Token of ${esc(P.name)}. Choose a gap"` : ''}>${ini}</span>`;
     }
     if (!n) stack = `<span class="chip big empty">${ini}</span>`;
     const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
@@ -2362,7 +2475,7 @@ function frontHtml(g) {
   const A = g.players[g.turn];
   const count = (g.phase === 'result' ? g.result.snap.length : A.timeline.length) + 2;
   const tray = tokenTray(g);
-  return `<section class="front" style="--pc:${A.color};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
+  return `<section class="front" tabindex="-1" aria-label="Timeline" style="--pc:${A.color};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
       ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${NET.role !== 'local' && !A.crew && A.cid === NET.cid ? 'Your timeline' : `${esc(A.name)}'s timeline`}</div>
       <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
@@ -2414,7 +2527,7 @@ function afterRender() {
     if (el0 > 950) U.turnAnim = null;
     else {
       const opts = { duration: 900, delay: -el0, easing: 'cubic-bezier(.45,.05,.25,1)' };
-      if (!matchMedia('(max-width: 760px)').matches && ta.s) {
+      if (!PHONE.matches && ta.s) {
         document.querySelectorAll('.seat[data-seat]').forEach(el => {
           const i = +el.dataset.seat;
           const aNew = 90 + ((i - g.turn + ta.n) % ta.n) * 360 / ta.n;
@@ -2538,6 +2651,84 @@ function sfxOnPhase() {
   U.sfxPhase = g.phase; U.sfxKey = key;
 }
 
+// ---------- Tastatur und Screenreader (#43) ----------
+// Vorlesen: #live liegt außerhalb von #app, weil Screenreader nur Änderungen in einem Bereich melden, der stehen bleibt
+function say(msg) {
+  const p = document.createElement('p');
+  p.textContent = msg;
+  $('#live').append(p);
+  setTimeout(() => p.remove(), 6000);
+}
+// Was am Tisch passiert, einmal pro Spielphase ansagen (Lyrics-Modus: nur Meldungen)
+function sayGame() {
+  const g = S.game;
+  if (!g || g.mode === 'lyrics' || S.screen !== 'game') { U.said = null; return; }
+  const open = g.phase === 'result' || g.phase === 'start-result';
+  if (open && U.revealed !== phaseKey(g) + '|' + g.result.cardId) return;   // erst nach dem Aufdecken
+  const key = phaseKey(g);
+  if (U.said === key) return;
+  U.said = key;
+  const name = g.players[g.turn].name, mine = controls(g.turn);
+  if (open) { const c = card(g.result.cardId); say(`${c.t} by ${c.a}, ${dateLabel(c.id)}. ${g.result.lines.join(' ')}`); }
+  else if (g.phase === 'start') say(mine ? `${name}: your start card. Type title and artist.` : `${name} is guessing their start card.`);
+  else if (g.phase === 'place') say(mine ? `${name}: your turn. Choose your face-down card, then a gap in the timeline.` : `${name} is placing the card.`);
+  else if (g.phase === 'tokens') say(`${name} logged in. ${TIMER_MS / 1000} seconds to place tokens.`);
+}
+
+// Selektor, mit dem sich ein Element nach dem Neuzeichnen wiederfinden lässt
+function focusSel(el) {
+  if (el.id) return '#' + CSS.escape(el.id);
+  const keys = ['act', 'bind', 'drag', 'i', 'id', 'p', 'v', 'k', 'for'].filter(k => el.dataset[k] !== undefined);
+  return keys.length ? keys.map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('') : null;
+}
+
+// Nach jedem Neuzeichnen: Fokus wiederherstellen. Fenster holen ihn sich beim Öffnen, sperren alles dahinter
+// und geben ihn beim Schließen dahin zurück, wo er vorher war.
+function restoreFocus(had, sel) {
+  const app = $('#app'), list = [...app.querySelectorAll('[role="dialog"]')], top = list[list.length - 1] || null;
+  const focus = q => {
+    const el = q && (top || app).querySelector(q);
+    if (!el || el.disabled) return false;
+    el.focus({ preventScroll: true });
+    return document.activeElement === el;
+  };
+  if (top) {
+    top.tabIndex = -1;
+    top.setAttribute('aria-modal', 'true');
+    // Hintergrund (direkt vor dem Fenster) und Toast bleiben bedienbar
+    [...app.children].forEach(el => { el.inert = el !== top && el !== top.previousElementSibling && !el.classList.contains('toast'); });
+  }
+  const names = list.map(d => d.getAttribute('aria-label')), was = U.dialogs;
+  let back = null;
+  if (names.length < was.length) back = was[names.length].back;
+  U.dialogs = names.map((name, i) => was[i] || { name, back: had || U.lastAct });
+  const fresh = names.length > was.length || (top && was[names.length - 1].name !== names[names.length - 1]);
+  U.dialogs.forEach((d, i) => { d.name = names[i]; });
+
+  const next = U.focusNext;
+  U.focusNext = null;
+  if (focus(next)) return;
+  if (!fresh && focus(had)) {
+    if (sel) { try { document.activeElement.setSelectionRange(sel[0], sel[1]); } catch { /* egal */ } }
+    return;
+  }
+  if (!fresh && focus(back)) return;
+  if (top) { if (fresh || had) top.focus({ preventScroll: true }); return; }
+  // Der Knopf von eben ist weg (z. B. eingeloggt): am Zeitstrahl weitermachen, nicht wieder ganz oben auf der Seite
+  if (had && $('.front')) $('.front').focus({ preventScroll: true });
+}
+
+// Tab bleibt im offenen Fenster
+function trapTab(e) {
+  const list = document.querySelectorAll('#app [role="dialog"]'), top = list[list.length - 1];
+  if (!top) return;
+  const els = [...top.querySelectorAll('button, input, select, a[href], [tabindex="0"]')].filter(el => !el.disabled && el.offsetParent);
+  if (!els.length) { e.preventDefault(); return; }
+  const at = els.indexOf(document.activeElement), last = els.length - 1;
+  const to = e.shiftKey ? (at <= 0 ? last : -1) : (at === last || !top.contains(document.activeElement) ? 0 : -1);
+  if (to >= 0) { e.preventDefault(); els[to].focus(); }
+}
+
 function render() {
   save();
   publishIfHost();
@@ -2554,19 +2745,17 @@ function render() {
   else { S.screen = 'home'; view = homeView(); }
   // Fokus und Cursor im gerade benutzten Eingabefeld behalten
   const f = document.activeElement;
-  const fid = f && f.id && f.tagName === 'INPUT' ? f.id : null;
-  const sel = fid ? [f.selectionStart, f.selectionEnd] : null;
+  const had = f && $('#app').contains(f) ? focusSel(f) : null;
+  const sel = had && f.tagName === 'INPUT' ? [f.selectionStart, f.selectionEnd] : null;
   const scroll = $('.tl-wrap') ? $('.tl-wrap').scrollLeft : 0;
   $('#app').innerHTML = header() + view + modals();
-  if (fid) {
-    const el = document.getElementById(fid);
-    if (el) { el.focus(); try { el.setSelectionRange(sel[0], sel[1]); } catch { /* egal */ } }
-  }
+  restoreFocus(had, sel);
   if (scroll && $('.tl-wrap')) $('.tl-wrap').scrollLeft = scroll;
   U.settle = false;
   afterRender();
   LYR.after();
   drawSpin();
+  sayGame();
   U.booted = true;
 }
 
@@ -2580,7 +2769,14 @@ function render() {
   if (NET.role !== 'local') {
     try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
   }
-  render();
+  try { render(); } catch (e) {
+    // Letztes Netz: Lässt sich der gespeicherte Stand nicht zeichnen, lieber ohne Partie weiter als eine leere Seite
+    if (!S.game) throw e;
+    console.error(e);
+    S.game = null; S.screen = NET.role === 'host' ? 'room' : 'home'; droppedGame = true;
+    render();
+  }
+  if (droppedGame) toast('Your saved game no longer fits this version of Beatline, so it was closed.', 'error');
   if (NET.role !== 'guest' && S.game && S.screen === 'game') {
     if (S.game.mode === 'lyrics') LYR.resume(); else prepareTrack(S.game.current);
   }
