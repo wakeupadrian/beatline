@@ -593,9 +593,9 @@ window.LYR = (() => {
     // Gesammelte Karten wie bei Timeline: kleiner Fächer mit Apple-Cover und Jahr
     const fan = `<div class="fan">${P.cards.slice(-12).map(id => {
       const u = coverOf(id);
-      return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
+      return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${esc(dateLabel(id))}</span></span>`;
     }).join('')}</div>`;
-    return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}">
+    return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${esc(P.color)}">
       <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}${awayTag(P)}</div>
         <div class="pl-meta">${P.out ? '<b class="ly-outtag">out</b>' : `<span class="hearts">${hearts(P, g.lives)}</span>`} · ${P.cards.length}/${g.target}</div></div>${removeBtn(P, i)}</div>
       ${fan}
@@ -689,7 +689,7 @@ window.LYR = (() => {
     if (!g.tries.length) return '';
     return `<div class="ly-tries">${g.tries.map(t => {
       const P = g.players[t.p];
-      return `<div class="ly-try ${t.ok ? 'ok' : 'bad'}" style="--pc:${P.color}"><span class="mark ${t.ok ? 'ok' : 'bad'}">${t.ok ? '✓' : '✗'}</span><b>${esc(P.name)}</b> ${t.text ? `“${esc(t.text)}”` : '<i>no answer</i>'}</div>`;
+      return `<div class="ly-try ${t.ok ? 'ok' : 'bad'}" style="--pc:${esc(P.color)}"><span class="mark ${t.ok ? 'ok' : 'bad'}">${t.ok ? '✓' : '✗'}</span><b>${esc(P.name)}</b> ${t.text ? `“${esc(t.text)}”` : '<i>no answer</i>'}</div>`;
     }).join('')}</div>`;
   }
 
@@ -768,7 +768,7 @@ window.LYR = (() => {
     const who = g.phase === 'steal' ? g.players[g.buzzer] : A;
     const head = g.phase === 'steal' ? `${esc(who.name)} steals` : `${esc(A.name)}'s turn`;
     const draw = g.phase === 'draw';   // beim Auslosen noch nicht verraten, wer anfängt
-    return `<section class="front ly-front" style="--pc:${draw ? 'var(--accent)' : who.color}">
+    return `<section class="front ly-front" style="--pc:${draw ? 'var(--accent)' : esc(who.color)}">
       <div class="front-head">
         <div class="fh-who">${draw ? 'Who starts?' : faceHtml(who) + head}</div>
         <div class="ly-head-r">
@@ -805,7 +805,7 @@ window.LYR = (() => {
     return `<main class="over">
       <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
       <section class="ranking">
-        ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${P.color}">
+        ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${esc(P.color)}">
           <div class="rank-side">
             <span class="rank-n">${r + 1}.</span>
             ${faceHtml(P, 'rank-av')}

@@ -59,7 +59,7 @@ async function main() {
       const u = r.request().url();
       if (/\/mqtt[^/]*\.js/.test(u)) return r.fulfill({ contentType: 'text/javascript', body: FAKE_MQTT });
       if (u.startsWith('https://itunes.apple.com/')) {
-        return r.fulfill({ json: { results: [{ previewUrl: 'https://test.invalid/song.m4a', trackName: 'x', artistName: 'x' }] }, headers: { 'access-control-allow-origin': '*' } });
+        return r.fulfill({ json: { results: [{ previewUrl: 'https://audio-ssl.itunes.apple.com/song.m4a', trackName: 'x', artistName: 'x' }] }, headers: { 'access-control-allow-origin': '*' } });
       }
       return r.abort();
     });
@@ -78,6 +78,9 @@ async function main() {
   await host.waitForFunction(() => S.settings.players.length === 2);
   await guest.waitForFunction(() => S.settings.players.length === 2);
   console.log('ok – Raum erstellt, Gast ist beigetreten');
+  const wire = JSON.stringify([...retained]), code = await host.evaluate(() => NET.room);
+  assert.ok(retained.size && ![code, 'Hanna', 'Gustav', 'players'].some(x => wire.includes(x)), 'Raumdaten liegen lesbar auf dem Broker');
+  console.log('ok – Raum ist verschlüsselt');
 
   // Kurze Partie auf 3 Karten. Jeder Zug läuft über die Knöpfe des Geräts, das gerade dran ist
   await host.evaluate(() => { S.settings.target = 3; });

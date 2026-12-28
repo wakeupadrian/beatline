@@ -59,7 +59,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 
 | Datei | Inhalt |
 |---|---|
-| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: store → songs → playlist → hiphop → german → whitegirl → deutschrap → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: store → songs → playlist → hiphop → german → whitegirl → deutschrap → match → sfx → music → mqtt (CDN) → avatars → guard → net → lyricsync → lyrics → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
 | `store.js` | `window.LS`: localStorage, der bei gesperrtem oder vollem Speicher nicht abstürzt |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
@@ -73,7 +73,8 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 | `lyricsync.js` | `window.LYRICSYNC`: pro Apple-id `[YouTube-id, LRCLIB-id, [[Start, Stopp, Zeile, Wörter, Prüfsumme], …]]`. Keine Lyrics |
 | `music.js` | `window.MUSIC`: sucht Ausschnitt + Cover bei Apple, Cache in localStorage |
 | `sfx.js` | Einlogg-Sound (Arcade) und Timer-Piepen per WebAudio, senkt den Song kurz ab (Ducking) |
-| `net.js` | `window.NET`: Online-Räume über MQTT |
+| `net.js` | `window.NET`: Online-Räume über MQTT, verschlüsselt |
+| `guard.js` | `window.GUARD`: prüft alle Daten, die über den Raum hereinkommen |
 | `avatars.js` | `window.AVATARS`: Profilbild-Pool |
 | `avatars/` | 256×256-JPGs + `CREDITS.md` (Lizenznachweise, muss bleiben) |
 | `fonts/` | Bodoni Moda und Figtree als variable WOFF2 (latin + latin-ext) mit Lizenztexten (OFL, müssen bleiben) |
@@ -156,7 +157,12 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 
 ## Online-Modus (`net.js`)
 
-- Topics: `jahrgang-q7x2k/v1/<RAUMCODE>/{state,act,hello,bye,host}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile, Spielstände und offene Räume verloren). Raumcode = 5 Zeichen ohne verwechselbare Buchstaben.
+- Topics: `jahrgang-q7x2k/v2/<Raum-Kennung>/{state,act,hello,bye,host}` (alter Name bewusst behalten, genau wie die localStorage-Schlüssel `jg.*`: sonst gingen gespeicherte Profile und Spielstände verloren). Raumcode = 8 Zeichen ohne verwechselbare Buchstaben.
+- **Verschlüsselung** (`net.js`): Aus dem Raumcode entstehen per PBKDF2 (`roomKeys()`) die Raum-Kennung und der AES-GCM-Schlüssel. Darum den Code nicht kürzen und die Iterationen nicht senken. `seal()` verschlüsselt und unterschreibt jede Nachricht mit dem Schlüsselpaar des Geräts (`jg.key`), `open()` prüft beides. Alles läuft über Warteschlangen (`outQ`, `inQ`), damit die Reihenfolge stimmt.
+- **Wer ist wer:** Eine Geräte-id gehört dem Schlüssel, der sich zuerst mit ihr per `hello` meldet (`S.keys`, Ereignis `trust`; nie verschicken). Gäste merken sich genauso den Schlüssel des Hosts (`hostKey` in `jg.net`). Jede Nachricht trägt eine steigende Nummer `n`, alte werden ignoriert.
+- **Empfangene Daten** gehen immer zuerst durch `guard.js` (`GUARD.state/action/guest`): Nur bekannte Felder im richtigen Format kommen durch. **Neue Felder in `S.game` oder `S.settings`, die Gäste brauchen, dort eintragen**, sonst fehlen sie beim Gast. Werte im HTML trotzdem immer mit `esc()` einbauen.
+- **Content-Security-Policy** in `index.html`: Neue fremde Adressen (Scripts, Bilder, Ton, Abfragen) dort eintragen. Keine Inline-Handler wie `onclick="…"`. Ändert sich das kleine Theme-Script, muss der sha256-Wert neu berechnet werden (`test/raum.test.js` prüft das).
+- Online-Räume brauchen https oder localhost (Web Crypto). Räume mit altem 5-stelligen Code: Der Host bekommt beim Laden einen neuen Code und spielt weiter, Gäste treten mit dem neuen Code bei.
 - **Host** rechnet das Spiel, abonniert `act` + `hello`, veröffentlicht den Stand als retained `state` (`publicState()`: Stapel nur als Anzahl, verdeckte Karte als `-1`, damit Gäste nichts sehen).
 - **Gast** abonniert nur `state`, schickt Züge über `act` und meldet sich mit `hello {cid, name, avatar}`.
 - **Songdaten kommen vom Host:** `publicState()` schickt in `game.songs` die Song-Zeilen aller Karten mit, die Gäste sehen dürfen (Zeitstrahlen, aufgedeckte Karte; die verdeckte nie). Gäste lesen Karten über `songOf(id)` daraus statt aus ihrer eigenen `SONGS`-Liste. Grund: Die Karten-id ist ein Index; hat ein Gerät eine andere Version von `songs.js`/`playlist.js` geladen (z. B. alter Tab oder Songs entfernt), zeigte der Gast sonst falsche Titel, Interpreten und Jahre.
@@ -167,7 +173,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - **„Room not found“** (#39): verbunden, aber 10 s lang kein Stand vom Host (`NO_ROOM_MS`).
 - **Nur ein Host-Tab** (#40): Host ist der Tab mit dem Web Lock `jg.host` (`claimHost()`). Weitere Tabs zeigen `blockedView()`, senden und speichern nichts (`NET.maySave`) und übernehmen den Stand aus dem localStorage, sobald der erste zu ist oder per „Play here instead“. Als Host läuft eine gespeicherte Partie erst nach dem Ereignis `ready` weiter.
 - Einladungslink: `?room=CODE` (altes `?raum=` geht auch).
-- Achtung: Der Broker ist öffentlich, wer den Code kennt, kann mitlesen. Der Host muss die Seite offen halten.
+- Achtung: Der Broker ist öffentlich. Mitlesen und mitspielen kann nur, wer den Code kennt; stören (z. B. mit vielen Nachrichten) lässt sich ein Raum trotzdem. Der Host muss die Seite offen halten.
 
 ## Song-Suche und Songwünsche
 
@@ -178,12 +184,12 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 
 ## localStorage-Schlüssel
 
-`jg.state.v2` (Spiel, inkl. `settings.mode`/`settings.ly` des Lyrics-Modus), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
+`jg.state.v2` (Spiel, inkl. `settings.mode`/`settings.ly` des Lyrics-Modus), `jg.profile` (Name + Bild-id), `jg.net` (Online-Rolle/Raum), `jg.cid` (Geräte-id), `jg.key` (Schlüsselpaar des Geräts), `jg.itcache.v3` (gefundene Apple-Ausschnitte + Cover), `jg.volume`, `jg.theme`.
 
 ## Testen
 
 - **Automatische Tests** (#44) laufen als GitHub Action (`.github/workflows/tests.yml`) bei jedem Pull Request und auf `main`. **Erst mergen, wenn sie grün sind.** Lokal: `node --test test/*.test.js` und `node test/browser.js` (braucht `playwright-core` und Chrome).
-  - `test/songs.test.js`: Songdaten, Decks, `lyricsync.js`, Profilbilder, `?v=` in `index.html`. `test/raten.test.js`: Antwortprüfung über alle Songs. `test/regeln.test.js`: Spielregeln beider Modi und was Gäste sehen dürfen. `test/browser.js`: Host und Gast spielen eine Partie auf der echten Seite, mit nachgebautem Broker und ohne Internet.
+  - `test/songs.test.js`: Songdaten, Decks, `lyricsync.js`, Profilbilder, `?v=` in `index.html`. `test/raten.test.js`: Antwortprüfung über alle Songs. `test/regeln.test.js`: Spielregeln beider Modi und was Gäste sehen dürfen. `test/raum.test.js`: Prüfung empfangener Daten und Content-Security-Policy. `test/browser.js`: Host und Gast spielen eine Partie auf der echten Seite, mit nachgebautem Broker und ohne Internet.
   - `test/laden.js` lädt die Scripts in der Reihenfolge aus `index.html`, ohne Oberfläche. Ändert sich eine Regel, den Test dazu im selben Pull Request anpassen; neue Regeln bekommen einen eigenen Test.
   - Nicht abgedeckt: Ton, YouTube, Apple, der echte Broker, Drag & Drop, Aussehen. Das weiter im Browser testen und auf Konsolenfehler achten.
 - Der Inhaber spielt selbst auf `127.0.0.1:8765`. Zum Testen lieber `http://localhost:8765/` nehmen (eigener localStorage, sein Spielstand bleibt unberührt).
@@ -219,6 +225,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Raten: „P!nk“, „Wham!“, „BA$$“ und Ein-Buchstaben-Titel zählen (#37). Lyrics hält bei Ausfall von LRCLIB oder YouTube an, ohne Leben zu kosten (#38). Tote Hörproben werden von selbst ersetzt (#41).
 - Online: Gäste sehen, wenn der Host weg ist oder sie entfernt wurden, falsche Codes enden mit „Room not found“ (#39), pro Browser ist nur ein Tab Host (#40), Offline-Spieler lassen sich überspringen oder entfernen (#36).
 - Timeline: Im Finale wird die Runde zu Ende gespielt, Gleichstand geht in die Verlängerung (#35).
+- Online-Räume verschlüsselt, Raumcode mit 8 Zeichen, empfangene Daten werden geprüft (`guard.js`), Content-Security-Policy.
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
@@ -227,4 +234,4 @@ Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
 - 23 Songs ohne Monat (deutsche Hits ohne genaues Datum in Wikipedia, 12 mit Single im Vorjahr des Chart-Jahrs, z. B. „Take On Me“, „Heart of Glass“).
 - Keine Profilbilder für Samra und The Notorious B.I.G.
 - Apple liefert manchmal Sampler-Cover (z. B. ABBA aus einer Best-of). 5 Songs gibt es bei Apple nur zensiert (u. a. „Crank That“, „My Heart Will Go On“).
-- Online hängt am öffentlichen HiveMQ-Broker (kein eigener Server, keine Verschlüsselung).
+- Online hängt am öffentlichen HiveMQ-Broker (kein eigener Server).

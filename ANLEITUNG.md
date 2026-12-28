@@ -14,7 +14,7 @@ Keep the Terminal window open while you play.
 - At the top you pick the game: **Timeline** (the classic game, described below) or **Lyrics** (see [Lyrics mode](#lyrics-mode)).
 - **Your profile** (button at the top right): your name and profile picture. Click the picture to open the picker with search.
 - **Create room**: opens an online room right away. You are the host. (There is no separate local mode any more – to play on one screen, the host fills free seats with players on their device.)
-- **Join room**: type a 5-character room code and click **Join**.
+- **Join room**: type an 8-character room code and click **Join**.
 
 ## Waiting room
 
@@ -29,7 +29,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 
 Someone lost their connection? Their seat shows **offline**. The host can **skip their turn** (they keep cards, tokens and lives) or **remove** them with the ✕ on their seat. Removed players cannot come back to that room.
 
-- No account needed. Moves go through a free public message server (HiveMQ). Anyone who knows the room code could read along, so don't put anything secret in names.
+- No account needed. Moves go through a free public message server (HiveMQ). Everything is encrypted with the room code, so only people who have the code or the invite link can follow the game.
 - Reloaded the page or briefly offline? Just reload and you're back in.
 - The host must keep the page open, because the host's page runs the game.
 - Tip: call each other on Discord or FaceTime while playing.

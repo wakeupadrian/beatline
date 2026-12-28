@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- Nur eigene Scripts, mqtt.js und YouTube dürfen laufen. Der sha256-Wert gehört zum kleinen Theme-Script unten: Ändert es sich, muss er neu berechnet werden -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js https://www.youtube.com 'sha256-FfFWHDKH9aMUg6nU6eb1CO3GT07VufyQ8kfwl1WDVEg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.mzstatic.com; media-src https://*.apple.com https://*.mzstatic.com; connect-src 'self' https://itunes.apple.com https://lrclib.net wss://broker.hivemq.com:8884; frame-src https://www.youtube.com https://www.youtube-nocookie.com; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Beatline – the music timeline game</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='3 .5 64 64'%3E%3Cg fill='none' stroke-width='4.8'%3E%3Cpath stroke='%23dcaa52' d='M9.5 1V36A25.5 25.5 0 1 0 35 10.5'/%3E%3Cpath stroke='%23d07f40' d='M15.2 1V36A19.8 19.8 0 1 0 35 16.2'/%3E%3Cpath stroke='%23c04c30' d='M20.9 1V36A14.1 14.1 0 1 0 35 21.9'/%3E%3Ccircle cx='35' cy='36' r='5.6' stroke='%23dcaa52' stroke-width='6.2'/%3E%3C/g%3E%3C/svg%3E">
@@ -21,27 +23,28 @@
   <script>try{document.documentElement.dataset.theme=localStorage.getItem('jg.theme')||'dark'}catch(e){}</script>
   <link rel="preload" href="fonts/bodoni-moda-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=1798455373">
+  <link rel="stylesheet" href="style.css?v=1798488775">
 </head>
 <body>
   <div id="app"></div>
   <div id="live" class="sr-only" role="status" aria-live="polite"></div>
   <noscript>Please enable JavaScript.</noscript>
-  <script src="store.js?v=1798455373"></script>
-  <script src="songs.js?v=1798455373"></script>
-  <script src="playlist.js?v=1798455373"></script>
-  <script src="hiphop.js?v=1798455373"></script>
-  <script src="german.js?v=1798455373"></script>
-  <script src="whitegirl.js?v=1798455373"></script>
-  <script src="deutschrap.js?v=1798455373"></script>
-  <script src="match.js?v=1798455373"></script>
-  <script src="sfx.js?v=1798455373"></script>
-  <script src="music.js?v=1798455373"></script>
+  <script src="store.js?v=1798488775"></script>
+  <script src="songs.js?v=1798488775"></script>
+  <script src="playlist.js?v=1798488775"></script>
+  <script src="hiphop.js?v=1798488775"></script>
+  <script src="german.js?v=1798488775"></script>
+  <script src="whitegirl.js?v=1798488775"></script>
+  <script src="deutschrap.js?v=1798488775"></script>
+  <script src="match.js?v=1798488775"></script>
+  <script src="sfx.js?v=1798488775"></script>
+  <script src="music.js?v=1798488775"></script>
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" integrity="sha384-u4uqeACkFcoKl57rBQJHVGDd1pqhW4w8X3WjTu1ZksPdxoLqdt34jpoNkJisE25W" crossorigin="anonymous"></script>
-  <script src="avatars.js?v=1798455373"></script>
-  <script src="net.js?v=1798455373"></script>
-  <script src="lyricsync.js?v=1798455373"></script>
-  <script src="lyrics.js?v=1798455373"></script>
-  <script src="app.js?v=1798455373"></script>
+  <script src="avatars.js?v=1798488775"></script>
+  <script src="guard.js?v=1798488775"></script>
+  <script src="net.js?v=1798488775"></script>
+  <script src="lyricsync.js?v=1798488775"></script>
+  <script src="lyrics.js?v=1798488775"></script>
+  <script src="app.js?v=1798488775"></script>
 </body>
 </html>
