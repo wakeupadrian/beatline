@@ -112,19 +112,12 @@ window.LYR = (() => {
     const t = String(text).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[’'`]/g, '');
     return t.split(/[^a-z0-9]+/).filter(Boolean).flatMap(w => (EQ[w] || w).split(' ')).map(w => w.replace(/ing$/, 'in').replace(/(.)\1+/g, '$1'));
   }
-  function lev(a, b) {
-    const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-    for (let j = 1; j <= b.length; j++) d[0][j] = j;
-    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    return d[a.length][b.length];
-  }
   // Kurze Wörter exakt („shape“ ≠ „shake“), ab 6 Buchstaben 1 Tippfehler, ab 10 zwei
   const tol = n => (n <= 5 ? 0 : n <= 9 ? 1 : 2);
   function correct(input, solution) {
     const a = canon(input), b = canon(solution);
     if (!a.length) return false;
-    if (a.length === b.length) return a.every((w, i) => lev(w, b[i]) <= tol(b[i].length));
+    if (a.length === b.length) return a.every((w, i) => MATCH.lev(w, b[i]) <= tol(b[i].length));
     return a.join('') === b.join('');   // nur anders getrennt („any more“ = „anymore“)
   }
 
@@ -551,8 +544,8 @@ window.LYR = (() => {
     }
   }
 
-  // Timer: Anzeige, Ticken, Ablauf (Host)
-  setInterval(() => {
+  // Timer: Anzeige, Ticken, Ablauf (Host). Startet erst, wenn alle Scripts da sind: S kommt aus app.js
+  function tick() {
     const g = S.game;
     if (!g || g.mode !== 'lyrics' || S.screen !== 'game') { L.tickSec = null; return; }
     if (NET.role !== 'guest') hostTick(g);
@@ -569,7 +562,8 @@ window.LYR = (() => {
     if (num) num.textContent = sec;
     if (arc) arc.style.strokeDashoffset = String(100 - Math.min(1, left / total) * 100);
     if (ring) ring.classList.toggle('hurry', left < 3000);
-  }, 100);
+  }
+  document.addEventListener('DOMContentLoaded', () => setInterval(tick, 100));
 
   // Sound bei Phasenwechsel: Buzzer, Treffer
   function sfx(g) {

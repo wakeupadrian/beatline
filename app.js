@@ -42,46 +42,20 @@ function shuffleTeams(st) {
   const n = teamCount(st);
   shuffle(st.players.map((_, i) => i)).forEach((pi, k) => { st.players[pi].team = k % n; });
 }
-// Deck „Hiphop & RnB“ (hiphop.js): eigene Songs mit Charts-Feld "H" plus die über ihre Apple-id
-// gelisteten Songs aus Adrian's playlist (HIPHOP_FROM_PLAYLIST). Gleiche Apple-id nur einmal.
-const HIPHOP = (() => {
-  const want = new Set(window.HIPHOP_FROM_PLAYLIST || []), seen = new Set(), ids = new Set();
+// Zusatz-Decks: eigene Songs mit eigenem Charts-Feld (`mark`) plus Songs aus den anderen Dateien, über ihre Apple-id
+// gelistet (`list`). Gleiche Apple-id nur einmal. Mit `from` zählen nur Songs mit diesem Charts-Feld.
+function listDeck(mark, list, from) {
+  const want = new Set(list || []), ids = new Set();
   SONGS.forEach((s, i) => {
-    if (s[3] === 'H') ids.add(i);
-    else if (s[3] === 'A' && want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
+    if (s[3] === mark) ids.add(i);
+    else if ((!from || s[3] === from) && want.delete(s[5])) ids.add(i);
   });
   return ids;
-})();
-// Deck „German charts“ (german.js): nur deutschsprachige Songs. Eigene Songs mit Charts-Feld "G" plus
-// die über ihre Apple-id gelisteten deutschsprachigen Hits aus songs.js und hiphop.js (GERMAN_FROM_CHARTS).
-const GERMAN = (() => {
-  const want = new Set(window.GERMAN_FROM_CHARTS || []), seen = new Set(), ids = new Set();
-  SONGS.forEach((s, i) => {
-    if (s[3] === 'G') ids.add(i);
-    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
-  });
-  return ids;
-})();
-// Deck „Whitegirl“ (whitegirl.js): eigene Songs mit Charts-Feld "W" plus die über ihre Apple-id
-// gelisteten Songs aus den anderen Dateien (WHITEGIRL_FROM_DECKS).
-const WHITEGIRL = (() => {
-  const want = new Set(window.WHITEGIRL_FROM_DECKS || []), seen = new Set(), ids = new Set();
-  SONGS.forEach((s, i) => {
-    if (s[3] === 'W') ids.add(i);
-    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
-  });
-  return ids;
-})();
-// Deck „Deutschrap“ (deutschrap.js): eigene Songs mit Charts-Feld "R" plus die über ihre Apple-id
-// gelisteten Deutschrap-Songs aus den anderen Dateien (DEUTSCHRAP_FROM_OTHERS).
-const DEUTSCHRAP = (() => {
-  const want = new Set(window.DEUTSCHRAP_FROM_OTHERS || []), seen = new Set(), ids = new Set();
-  SONGS.forEach((s, i) => {
-    if (s[3] === 'R') ids.add(i);
-    else if (want.has(s[5]) && !seen.has(s[5])) { seen.add(s[5]); ids.add(i); }
-  });
-  return ids;
-})();
+}
+const HIPHOP = listDeck('H', window.HIPHOP_FROM_PLAYLIST, 'A');       // hiphop.js + Rap und R&B aus Adrian's playlist
+const GERMAN = listDeck('G', window.GERMAN_FROM_CHARTS);              // german.js, nur deutschsprachige Songs
+const WHITEGIRL = listDeck('W', window.WHITEGIRL_FROM_DECKS);         // whitegirl.js
+const DEUTSCHRAP = listDeck('R', window.DEUTSCHRAP_FROM_OTHERS);      // deutschrap.js
 // Deck „All songs mixed“: alle Songs aus allen Dateien, jeder nur einmal. Doppelt heißt: gleiche Apple-id oder
 // gleicher Titel und Interpret (z. B. „OutKast“/„Outkast“). Von zweien bleibt der erste, außer nur der zweite hat einen Monat.
 const MIX = (() => {
@@ -882,14 +856,6 @@ MUSIC.onChange(() => {
 // ---------- Aktionen ----------
 const ACTIONS = {
   // Startbildschirm & Warteraum
-  'go-local'() {
-    if (LYR.isLyrics()) return;   // Lyrics gibt es nur online
-    U.seatN = 0;
-    S.game = null;
-    S.settings.players = [{ name: PROFILE.name.trim() || 'Player 1', avatar: PROFILE.avatar }];
-    fixTeams(S.settings);
-    S.screen = 'room';
-  },
   async 'go-online'() {
     const name = PROFILE.name.trim();
     if (!name) { askName('go-online'); return; }
@@ -1237,9 +1203,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const el = e.target, b = el.dataset.bind;
-  if (b === 'pname') { S.settings.players[+el.dataset.i].name = el.value; save(); }
-  else if (b === 'pmembers') { S.settings.players[+el.dataset.i].members = el.value; save(); }
-  else if (b === 'guess-t') U.guess.t = el.value;
+  if (b === 'guess-t') U.guess.t = el.value;
   else if (b === 'guess-a') U.guess.a = el.value;
   else if (b === 'volume') setVolume(+el.value / 100, true);
   else if (b === 'sfxvol') {
@@ -1252,7 +1216,6 @@ document.addEventListener('input', e => {
   }
   else if (b === 'me-name') { PROFILE.name = el.value; saveProfile(); clearTimeout(U.nameT); U.nameT = setTimeout(() => { syncMySeat(); render(); }, 600); }
   else if (b === 'draft-name') { if (U.draft) U.draft.name = el.value; }
-  else if (b === 'draft-members') { if (U.draft) U.draft.members = el.value; }
   else if (b === 'av-search') { U.avQuery = el.value; render(); }
   else if (b === 'songq') { U.songQ = el.value; render(); }
   else if (b === 'netcode') { U.netCode = el.value.toUpperCase(); }
@@ -1893,7 +1856,6 @@ function faceCard(id, cls = '', attrs = '', extra = '') {
   </div>`;
 }
 
-const STATUS_TXT = { online: 'connected', connecting: 'connecting …', offline: 'no connection', off: 'disconnected' };
 function roomChip() {
   if (NET.role === 'local' || NET.blocked) return '';
   return `<span class="room-chip ${NET.status}"><span class="net-dot"></span><span class="rc-x">Room</span>${esc(NET.room)}<span class="rc-x">${NET.role === 'host' ? '· Host' : ''}</span></span>`;
