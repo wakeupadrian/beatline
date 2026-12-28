@@ -170,6 +170,7 @@ const U = {
   pending: null,        // Spieler-Index, der gerade seinen Token legen will
   toast: null,
   track: {},            // cardId -> 'loading' | {url} | null
+  refreshed: new Set(), // Karten, deren tote Hörprobe schon einmal frisch nachgeschlagen wurde
   dead: new Set(),      // Karten ohne Apple-Vorschau (diese Sitzung) – werden aussortiert
   playing: false,
   autoKey: null,        // welcher Song zuletzt automatisch gestartet wurde
@@ -454,7 +455,7 @@ const awayTag = P => (isAway(P) ? '<span class="off-tag">offline</span>' : '');
 // Hinweis unten im Feld, wenn der Spieler am Zug weg ist
 function awayNote(P) {
   return `<p><b>${esc(P.name)} is offline.</b> ${NET.role === 'host' ? 'Wait for them or skip this turn – they keep everything they have.' : 'The host can skip this turn.'}</p>
-    ${NET.role === 'host' ? '<button class="ghost" data-act="skip-turn">Skip turn</button>' : ''}`;
+    ${NET.role === 'host' ? `<button class="ghost" data-act="${S.game.mode === 'lyrics' ? 'ly-pass' : 'skip-turn'}">Skip turn</button>` : ''}`;
 }
 
 function skipTurn(g) {
@@ -737,6 +738,35 @@ async function prefetchAhead() {
   finally { U.prefetching = false; }
 }
 
+// Gespeicherte Adresse ist tot: wegwerfen und den Song einmal frisch nachschlagen (#41).
+// Beim Gast macht das der Host, die neue Adresse kommt dann mit dem nächsten Stand.
+MUSIC.onDead(url => {
+  MUSIC.drop(url);
+  const g = S.game;
+  if (!g || g.mode === 'lyrics' || S.screen !== 'game' || NET.role === 'guest') return;
+  const id = g.current, t = U.track[id];
+  if (!t || t.url !== url || (g.phase !== 'start' && g.phase !== 'place')) return;
+  if (U.refreshed.has(id)) { toast('This preview won\'t load. Tap the record player to try again.', 'error'); return; }
+  U.refreshed.add(id);
+  delete U.track[id];
+  U.autoKey = null;
+  prepareTrack(id);
+});
+// Für Song-Fenster und Tontest: spielen, bei toter Adresse einmal frisch nachschlagen. false = keine Vorschau
+async function playFresh(id, play) {
+  const t = await resolveSong(id);
+  if (!t) return false;
+  try { await play(t.url); }
+  catch (e) {
+    if (e.name !== 'NotSupportedError') throw e;
+    MUSIC.drop(t.url);
+    const n = await resolveSong(id);
+    if (!n) return false;
+    await play(n.url);
+  }
+  return true;
+}
+
 function maybeAutoplay(id) {
   const g = S.game;
   if (!g || g.current !== id || !U.track[id] || U.track[id] === 'loading') return;
@@ -773,8 +803,9 @@ async function playCurrent(fromStart, quiet) {
   try {
     await MUSIC.play(t.url, fromStart);
   } catch (e) {
-    // Browser blockiert automatisches Abspielen ohne Klick – dann einfach den Knopf drücken
-    if (!quiet) toast('Playback failed: ' + e.message, 'error');
+    // Browser blockiert automatisches Abspielen ohne Klick – dann einfach den Knopf drücken.
+    // Tote Adresse (NotSupportedError): darum kümmert sich MUSIC.onDead
+    if (!quiet && e.name !== 'NotSupportedError') toast('Playback failed: ' + e.message, 'error');
   }
 }
 
@@ -995,9 +1026,7 @@ const ACTIONS = {
   async 'sound-test'() {
     const id = SONGS.findIndex(s => s[2] === 'Never Gonna Give You Up');
     try {
-      const t = await resolveSong(id);
-      if (!t) { toast('Test song not found.', 'error'); return; }
-      await MUSIC.play(t.url, true);
+      if (!await playFresh(id, url => MUSIC.play(url, true))) { toast('Test song not found.', 'error'); return; }
       toast('Hear something? Then you\'re all set. (Stops in 5 seconds)');
       setTimeout(() => { if (!S.game || S.screen !== 'game') MUSIC.stop(); }, 5000);
     } catch (e) { toast('Test failed: ' + e.message, 'error'); }
@@ -1132,7 +1161,7 @@ function runGame(act, d, from) {
   const g = S.game;
   if (!g || S.screen !== 'game' || d.key !== phaseKey(g)) return null; // veraltet: jemand war schneller
   if (act === 'remove') return isHost(from) ? removePlayer(d.i, from) : null;
-  if (act === 'skip-turn' && g.mode !== 'lyrics') { if (isHost(from)) skipTurn(g); return null; }
+  if (act === 'skip-turn') { if (isHost(from)) skipTurn(g); return null; }
   if (g.mode === 'lyrics') return LYR.run(act, d, from);
   const turnOk = controls(g.turn, from);
   switch (act) {
@@ -2224,12 +2253,13 @@ function roomView() {
 async function peekSong(id) {
   const m = U.modal;
   try {
-    const t = await resolveSong(id);
-    if (U.modal !== m) return;   // inzwischen wieder geschlossen
-    if (!t) { toast('No preview for this song.', 'error'); return; }
-    const st = MUSIC.state();
-    if (st.playing) U.peekHeld = st.src;
-    await MUSIC.peekPlay(t.url);
+    const ok = await playFresh(id, url => {
+      if (U.modal !== m) return;   // inzwischen wieder geschlossen
+      const st = MUSIC.state();
+      if (st.playing) U.peekHeld = st.src;
+      return MUSIC.peekPlay(url);
+    });
+    if (!ok && U.modal === m) toast('No preview for this song.', 'error');
   } catch { /* Apple antwortet nicht oder der Browser blockt: dann den Play-Knopf im Fenster drücken */ }
 }
 MUSIC.onPeek(on => { if (U.peeking !== on) { U.peeking = on; softRender(); } });

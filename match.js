@@ -105,9 +105,11 @@ window.MATCH = (() => {
   // titleOk/artistOk oben bleiben streng – damit sucht music.js die richtigen Ausschnitte.
   // Beim Raten zählt dagegen: ähnlich geschrieben, ein paar Tippfehler, Teilantworten.
 
-  // Wörter wie norm(), aber mit Leerzeichen; P!nk, Ke$ha und *NSYNC werden lesbar
-  function words(s, dropBrackets) {
-    let x = String(s).replace(/\$/g, 's').replace(/!/g, 'i').toLowerCase().replace(/ß/g, 'ss')
+  // Wörter wie norm(), aber mit Leerzeichen. swap: „$“ als s und „!“ als i lesen (P!nk, Ke$ha), sonst fallen sie weg (Wham!)
+  function words(s, dropBrackets, swap) {
+    let x = String(s);
+    if (swap) x = x.replace(/\$/g, 's').replace(/!/g, 'i');
+    x = x.toLowerCase().replace(/ß/g, 'ss')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     if (dropBrackets) x = x.replace(/\(.*?\)|\[.*?\]/g, ' ');
     x = x.replace(/&/g, ' and ').replace(/\bund\b/g, 'and');
@@ -123,11 +125,17 @@ window.MATCH = (() => {
   const looseTol = len => (len <= 4 ? 0 : len <= 6 ? 1 : len <= 10 ? 2 : len <= 16 ? 3 : 4);
   function near(input, target) {
     if (!input || !target) return false;
+    if (input.length < 2 || target.length < 2) return input === target;   // ein Zeichen: nur exakt („X“)
     if (lev(input, target) <= looseTol(target.length)) return true;
     const a = sound(input), b = sound(target);
     return lev(a, b) <= looseTol(b.length);
   }
   const join = ws => ws.join('');
+  // Eingabe und Lösung laufen durch dieselbe Vereinfachung, jeweils in beiden Lesarten (#37)
+  const readings = (s, dropBrackets) => (/[$!]/.test(s) ? [true, false] : [false]).map(swap => words(s, dropBrackets, swap));
+  const spellings = s => uniq([...readings(s, true), ...readings(s, false)].map(join));
+  // Genau so geschrieben zählt immer, auch wenn nur Sonderzeichen drin sind („//“)
+  const same = (a, b) => { const f = x => String(x).trim().toLowerCase().normalize('NFC'); return !!f(a) && f(a) === f(b); };
 
   // Passt die Eingabe auf ein zusammenhängendes Stück, das genug vom Ganzen abdeckt?
   // Der Anfang darf kürzer sein („Atemlos“), ein Stück aus der Mitte muss mehr abdecken
@@ -144,33 +152,36 @@ window.MATCH = (() => {
   }
 
   function titleLoose(input, title) {
-    const ins = uniq([join(words(input, true)), join(words(input, false))]);
-    if (!ins.length || ins[0].length < 2) return false;
-    if (ins.some(i => titleTargets(title).some(t => near(i, t)))) return true;
+    if (same(input, title)) return true;
+    const ins = spellings(input);
+    if (!ins.length) return false;
+    const targets = uniq([...titleTargets(title), ...spellings(title)]);
+    if (ins.some(i => targets.some(t => near(i, t)))) return true;
     // Teil des Titels, z. B. „Über sieben Brücken“ oder „Can't Get You Out“
-    const variants = [words(title, true), words(title, false), ...(TITLE_ALIASES[title] || []).map(t => words(t, false))];
+    const variants = [...readings(title, true), ...readings(title, false), ...(TITLE_ALIASES[title] || []).map(t => words(t, false))];
     return ins.some(i => i.length >= 4 && variants.some(ws => nearPart(i, ws, 0.55, 0.33)));
   }
 
   function artistPartOk(input, artist) {
-    if (!input) return false;
-    if (artistTargets(artist).some(t => near(input, t))) return true;
-    // Bei Personen reicht Vor- oder Nachname („Kylie“, „Bourani“), bei Bands ein großer Teil
+    const ins = uniq(readings(input, false).map(join));
+    if (!ins.length) return false;
     const names = [...splitArtists(artist, true), ...(ARTIST_ALIASES[artist] || [])];
-    return names.some(n => {
-      const ws = words(n, false);
+    const targets = uniq([...artistTargets(artist), ...[artist, ...names].flatMap(n => readings(n, false).map(join))]);
+    if (ins.some(i => targets.some(t => near(i, t)))) return true;
+    // Bei Personen reicht Vor- oder Nachname („Kylie“, „Bourani“), bei Bands ein großer Teil
+    return names.flatMap(n => readings(n, false)).some(ws => {
       if (ws.length < 2) return false;
       const last = ws[ws.length - 1];
-      return ws.some(w => (w.length >= 5 || (w === last && w.length >= 4)) && near(input, w))
-        || (input.length >= 4 && nearPart(input, ws, 0.5));
+      return ins.some(i => ws.some(w => (w.length >= 5 || (w === last && w.length >= 4)) && near(i, w))
+        || (i.length >= 4 && nearPart(i, ws, 0.5)));
     });
   }
 
   function artistLoose(input, artist) {
     if (!String(input).trim()) return false;
-    if (artistPartOk(join(words(input, false)), artist)) return true;
+    if (same(input, artist) || artistPartOk(input, artist)) return true;
     // Mehrere Artists eingegeben: jeder muss stimmen (einer reicht, beide gehen auch)
-    const parts = splitArtists(input, false).map(p => join(words(p, false))).filter(Boolean);
+    const parts = splitArtists(input, false).filter(p => join(words(p, false)));
     return parts.length > 0 && parts.every(p => artistPartOk(p, artist));
   }
 
