@@ -166,13 +166,16 @@ test('veralteter Zug wird ignoriert', () => {
   assert.equal(g.slot, null);
 });
 
-test('Sieg: wer zuerst genug Karten hat, danach Endstand', () => {
+test('Sieg: wer genug und die meisten Karten hat, danach Endstand', () => {
   const { S, g, act } = atPlace([1980, 2000], 1990, { target: 3 });
   g.players.forEach(P => { P.tokens = 0; });
   act('slot', { i: 1 }); act('login', WRONG);
-  assert.equal(g.winner, 0);
+  assert.equal(g.players[0].timeline.length, 3);
+  // Ob die Runde noch zu Ende gespielt wird, ist hier egal: Die anderen holen Spieler 0 mit ihrer einen Karte nicht mehr ein
   act('next');
+  for (let n = 0; S.screen === 'game' && n < 2; n++) { act('slot', { i: 0 }); act('login', WRONG); act('next'); }
   assert.equal(S.screen, 'over');
+  assert.equal(g.winner, 0);
 });
 
 test('Teams: ein gemeinsamer Zeitstrahl pro Team, mindestens zwei Teams', () => {

@@ -95,8 +95,12 @@ async function main() {
     const p = h.mine ? host : guest;
     if (h.phase === 'start') await p.click(act('login-start'));
     else if (h.phase === 'place') {
-      // Gezogen wird im Browser-Test nicht: Karte an die richtige Stelle legen, dann über den Knopf einloggen
-      const i = await host.evaluate(() => { const g = S.game, t = g.players[g.turn].timeline; let i = 0; while (i < t.length && when(t[i]) <= when(g.current)) i++; return i; });
+      // Gezogen wird im Browser-Test nicht: Karte per Aufruf legen, dann über den Knopf einloggen.
+      // Der Host legt richtig, der Gast falsch, damit es am Ende keinen Gleichstand gibt
+      const i = await host.evaluate(right => {
+        const g = S.game, t = g.players[g.turn].timeline, slots = [...Array(t.length + 1).keys()];
+        return Math.max(0, slots.findIndex(i => slotValid(t, i, when(g.current)) === right));
+      }, h.mine);
       await p.evaluate(i => { game('slot', { i }); render(); }, i);
       await host.waitForFunction(() => S.game.slot !== null);
       await p.click(act('login'));
@@ -109,7 +113,7 @@ async function main() {
   }
   await guest.waitForFunction(() => S.screen === 'over');
   for (const x of ['start Host', 'start Gast', 'place Host', 'place Gast']) assert.ok(seen.has(x), `„${x}“ kam nicht vor`);
-  assert.equal(await host.evaluate(() => S.game.players[S.game.winner].timeline.length), 3);
+  assert.ok(await host.evaluate(() => S.game.players[S.game.winner].timeline.length >= 3), 'Sieger hat zu wenig Karten');
   console.log('ok – Partie zu zweit bis zum Sieg gespielt');
 
   assert.deepEqual(errors, [], 'Fehler in der Konsole');
