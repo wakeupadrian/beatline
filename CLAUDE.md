@@ -79,6 +79,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 | `fonts/` | Bodoni Moda und Figtree als variable WOFF2 (latin + latin-ext) mit Lizenztexten (OFL, müssen bleiben) |
 | `preview.jpg` | Vorschaubild für geteilte Links (1200×630, `og:image` in `index.html`). Nach einer Änderung dort `preview.jpg?v=` hochzählen, sonst zeigen WhatsApp & Co. das alte |
 | `style.css` | Design inkl. Dark Mode (`[data-theme=dark]`) |
+| `test/` | Automatische Tests, siehe „Testen“ |
 | `ANLEITUNG.md` | Spieleranleitung (englisch) |
 | `Beatline starten.command` | Startet den lokalen Server auf Port 8765 |
 
@@ -181,10 +182,13 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 
 ## Testen
 
-- Es gibt keine automatischen Tests. Im Browser testen und auf Konsolenfehler achten.
+- **Automatische Tests** (#44) laufen als GitHub Action (`.github/workflows/tests.yml`) bei jedem Pull Request und auf `main`. **Erst mergen, wenn sie grün sind.** Lokal: `node --test test/*.test.js` und `node test/browser.js` (braucht `playwright-core` und Chrome).
+  - `test/songs.test.js`: Songdaten, Decks, `lyricsync.js`, Profilbilder, `?v=` in `index.html`. `test/raten.test.js`: Antwortprüfung über alle Songs. `test/regeln.test.js`: Spielregeln beider Modi und was Gäste sehen dürfen. `test/browser.js`: Host und Gast spielen eine Partie auf der echten Seite, mit nachgebautem Broker und ohne Internet.
+  - `test/laden.js` lädt die Scripts in der Reihenfolge aus `index.html`, ohne Oberfläche. Ändert sich eine Regel, den Test dazu im selben Pull Request anpassen; neue Regeln bekommen einen eigenen Test.
+  - Nicht abgedeckt: Ton, YouTube, Apple, der echte Broker, Drag & Drop, Aussehen. Das weiter im Browser testen und auf Konsolenfehler achten.
 - Der Inhaber spielt selbst auf `127.0.0.1:8765`. Zum Testen lieber `http://localhost:8765/` nehmen (eigener localStorage, sein Spielstand bleibt unberührt).
 - Online-Test mit zwei Ursprüngen, z. B. Host auf `localhost:8765`, Gast auf einem zweiten Server `127.0.0.1:8766`. Für den Lyrics-Modus beide auf `localhost` mit verschiedenen Ports (z. B. 8767 und 8768), weil YouTube auf `127.0.0.1` blockt.
-- `node` ist auf dem Rechner nicht installiert; Python 3 und Swift schon.
+- `node` ist auf Adrians Rechner nicht installiert (Python 3 und Swift schon). Dort die Tests über den Pull Request laufen lassen.
 
 ## Stand der Entwicklung (22.12.2026)
 
