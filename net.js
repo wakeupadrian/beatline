@@ -30,7 +30,8 @@ window.NET = (() => {
   let blocked = false;                         // Host: ein anderer Tab hat das Sagen
   let gate = 0, release = null;                // laufende Anfrage und Freigabe des Web Locks
   let lockDone = null;                         // erfüllt, sobald der Browser den eigenen Lock wirklich freigegeben hat
-  const H = { state: () => {}, action: () => {}, hello: () => {}, status: () => {}, connected: () => {}, hostGone: () => {}, ready: () => {}, blocked: () => {}, fail: () => {} };
+  const H = { state: () => {}, action: () => {}, hello: () => {}, status: () => {}, connected: () => {}, hostGone: () => {}, ready: () => {}, blocked: () => {}, fail: () => {}, bye: () => {} };
+  let sid = '';                                // Kennung dieser Verbindung: So zählt nur die Abmeldung der richtigen (#36)
 
   const base = () => PREFIX + room;
   const persist = () => localStorage.setItem(NET_KEY, JSON.stringify(role === 'local' ? null : { role, room, name, avatar }));
@@ -82,15 +83,17 @@ window.NET = (() => {
     disconnect();
     setStatus('connecting');
     const hostTopic = base() + '/host';
-    const opts = { clientId: 'jg_' + cid + '_' + rand(4, CODE_CHARS), clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 };
+    sid = rand(6, CODE_CHARS);
+    const opts = { clientId: 'jg_' + cid + '_' + sid, clean: true, reconnectPeriod: 2000, connectTimeout: 8000, keepalive: 30 };
     // „Last Will“: Bricht die Verbindung des Hosts ab, sagt der Server das den Gästen (#39)
     if (role === 'host') opts.will = { topic: hostTopic, payload: '{"on":false}', qos: 1, retain: true };
+    else opts.will = { topic: base() + '/bye', payload: JSON.stringify({ cid, sid }), qos: 1, retain: false };   // Gast weg (#36)
     const c = mqtt.connect(BROKER, opts);
     client = c;
     c.on('connect', () => {
       if (client !== c) return;
       setStatus('online');
-      const subs = role === 'host' ? [base() + '/act', base() + '/hello', hostTopic] : [base() + '/state', hostTopic];
+      const subs = role === 'host' ? [base() + '/act', base() + '/hello', base() + '/bye', hostTopic] : [base() + '/state', hostTopic];
       c.subscribe(subs, { qos: 1 }, () => { if (client === c) H.connected(); });
       if (role === 'host') pub('host', { on: true }, true);
     });
@@ -104,10 +107,14 @@ window.NET = (() => {
       if (topic.endsWith('/state')) H.state(msg);
       else if (topic.endsWith('/act')) H.action(msg);
       else if (topic.endsWith('/hello')) H.hello(msg);
+      else if (topic.endsWith('/bye')) H.bye(msg);
       else if (topic === hostTopic && msg) {
         // Die Abmeldung einer alten Verbindung kann nach dem Wiederverbinden ankommen: dann richtigstellen
         if (role === 'host') { if (msg.on === false) pub('host', { on: true }, true); }
-        else if (hostGone !== (msg.on === false)) { hostGone = !hostGone; H.hostGone(); }
+        else {
+          if (msg.on) hello();                   // Host (wieder) da: melden, damit er weiß, wer noch dabei ist
+          if (hostGone !== (msg.on === false)) { hostGone = !hostGone; H.hostGone(); }
+        }
       }
     });
   }
@@ -127,6 +134,8 @@ window.NET = (() => {
     if (!client) return;
     client.publish(base() + '/' + kind, JSON.stringify(obj), { qos: 1, retain: !!retain });
   }
+
+  function hello(extra) { pub('hello', { ...(extra || {}), cid, sid, name, avatar }); }
 
   // Schickt einen Songwunsch. Nutzt die offene Raum-Verbindung oder baut kurz eine eigene auf.
   function wish(text) {
@@ -175,13 +184,14 @@ window.NET = (() => {
     resume() { if (!room) return; if (role === 'host') claimHost(); else if (role === 'guest') connect(); },
     leave() {
       if (role === 'host') pub('state', { closed: true }, true);
+      else if (role === 'guest') pub('bye', { cid, sid, left: true });
       disconnect();
       role = 'local'; room = null; persist();
       dropHost();
     },
     publishState(obj) { pub('state', obj, true); },
     sendAction(obj) { pub('act', { ...obj, cid }); },
-    hello(extra) { pub('hello', { ...(extra || {}), cid, name, avatar }); },
+    hello,
     inviteLink() { return location.origin + location.pathname + '?room=' + room; },
   };
 })();

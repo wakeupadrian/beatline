@@ -152,6 +152,7 @@ const U = {
   renderPending: false,
   settle: false,        // kleine Einrast-Animation nach dem Ablegen
   tdrag: null,          // Token wird gerade gezogen
+  seen: {},             // Host: offene Verbindungen je Gast (#36)
   covers: {},           // cardId -> Cover-Adresse | null
   revealing: null,      // Ergebnis, das gerade aufgedeckt wird
   revealed: null,
@@ -250,7 +251,8 @@ function log(msg) {
   g.log = g.log.slice(0, 50);
 }
 
-const phaseKey = g => (g.mode === 'lyrics' ? LYR.keyOf(g) : `${g.round}|${g.turn}|${g.startDone}|${g.phase}`);
+// g.gone = Zahl der entfernten Spieler (#36): Danach haben die Plätze andere Nummern, alte Aktionen gelten nicht mehr
+const phaseKey = g => (g.mode === 'lyrics' ? LYR.keyOf(g) : `${g.round}|${g.turn}|${g.startDone}|${g.phase}${g.gone ? '.' + g.gone : ''}`);
 const deckCount = g => typeof g.deck === 'number' ? g.deck : g.deck.length;
 const HIDDEN = ['start', 'place', 'tokens'];
 
@@ -377,18 +379,111 @@ function drawSpin() {
   setTimeout(step, 250);
 }
 
+// ---------- Spieler ist weg: überspringen oder entfernen (#36) ----------
+// Der Host weiß von jedem Gast, welche Verbindungen offen sind (U.seen: Geräte-id -> Kennungen), Gäste bekommen die Liste von ihm.
+const SEEN_MS = 8000;   // so lange haben Gäste nach dem (Wieder-)Verbinden des Hosts Zeit, sich zu melden
+function awayCids() {
+  if (NET.role === 'guest') return U.away || [];
+  if (NET.role !== 'host' || !U.hostSince || Date.now() - U.hostSince < SEEN_MS) return [];
+  const all = [...S.settings.players, ...(S.game ? S.game.players : [])].flatMap(P => [P.cid, ...(P.cids || [])]);
+  return [...new Set(all)].filter(c => c && c !== NET.cid && !(U.seen[c] && U.seen[c].size));
+}
+// Ein Team ist erst weg, wenn alle seine Geräte weg sind. Plätze ohne eigenes Gerät spielen am Host.
+function isAway(P) {
+  const ids = Array.isArray(P.cids) ? P.cids : [P.cid], away = awayCids();
+  return ids.every(c => c && away.includes(c));
+}
+const isHost = from => NET.role === 'host' && from === NET.cid;
+const canRemove = (P, from = NET.cid) => isHost(from) && !(Array.isArray(P.cids) ? P.cids : [P.cid]).includes(NET.cid);
+const removeBtn = (P, i) => (canRemove(P) ? `<button class="seat-x" data-act="remove-player" data-i="${i}" title="Remove ${esc(P.name)}" aria-label="Remove ${esc(P.name)} from the game">✕</button>` : '');
+const awayTag = P => (isAway(P) ? '<span class="off-tag">offline</span>' : '');
+// Hinweis unten im Feld, wenn der Spieler am Zug weg ist
+function awayNote(P) {
+  return `<p><b>${esc(P.name)} is offline.</b> ${NET.role === 'host' ? 'Wait for them or skip this turn – they keep everything they have.' : 'The host can skip this turn.'}</p>
+    ${NET.role === 'host' ? '<button class="ghost" data-act="skip-turn">Skip turn</button>' : ''}`;
+}
+
+function skipTurn(g) {
+  const P = g.players[g.turn];
+  if (!isAway(P)) return;
+  if (g.phase === 'start') { loginStart({ t: '', a: '' }); return; }   // Startkarte aufdecken, ohne Token
+  if (g.phase !== 'place') return;
+  stopMusic();
+  g.discard.push(g.current);
+  log(`${P.name} is offline – turn skipped.`);
+  nextTurn();
+}
+
+// Nummern nach dem Entfernen von Platz r; null = war der Entfernte
+const shiftIdx = r => i => (i === null || i === undefined ? i : i === r ? null : i > r ? i - 1 : i);
+
+function removePlayer(r, from) {
+  const g = S.game, P = g.players[r];
+  if (!P || !canRemove(P, from)) return null;
+  if (g.phase === 'draw') return 'One moment – the start player is being drawn.';
+  // Aus dem Raum nehmen und draußen halten
+  const cids = (P.cids || [P.cid]).filter(Boolean), st = S.settings;
+  S.kicked = [...(S.kicked || []), ...cids];
+  if (P.crew) st.players = st.players.filter(p => !(TEAMS[p.team] && 'Team ' + TEAMS[p.team].name === P.name));
+  else if (P.cid) st.players = st.players.filter(p => p.cid !== P.cid);
+  else { const k = st.players.findIndex(p => !p.cid && ((p.name || '').trim() || 'Player ' + (r + 1)) === P.name); if (k >= 0) st.players.splice(k, 1); }
+  g.log.unshift(`${P.name} was removed from the game.`);
+  g.gone = (g.gone || 0) + 1;
+  if (g.mode === 'lyrics') { LYR.remove(g, r); return null; }
+
+  const onTurn = r === g.turn, wasStart = r === g.startPlayer, dealt = g.phase === 'result' || g.phase === 'start-result';
+  const starting = g.phase === 'start' || g.phase === 'start-result';
+  const startPlayed = P.timeline.includes(P.start);
+  // Karten auf den Ablagestapel
+  g.discard.push(...P.timeline);
+  if (starting && !startPlayed && P.start !== null) g.discard.push(P.start);
+  else if (onTurn && !dealt) g.discard.push(g.current);
+  if (onTurn) g.challenges.forEach(c => { if (!dealt) g.players[c.p].tokens++; });   // Zug zählt nicht: gelegte Token zurück
+  const to = shiftIdx(r), n = g.players.length - 1;
+  g.players.splice(r, 1);
+  g.startPlayer = wasStart ? r % n : to(g.startPlayer);
+  U.pending = null;
+  if (n === 1) { stopMusic(); g.turn = 0; g.winner = 0; S.screen = 'over'; return null; }
+
+  if (onTurn) {
+    stopMusic();
+    const next = r % n;
+    if (starting && g.startDone < n) {
+      resetTurnUi();
+      g.turn = next; g.phase = 'start'; g.current = g.players[next].start;
+      g.guess = null; g.check = null; g.result = null;
+      prepareTrack(g.current);
+    } else if (starting) goTurn(g.startPlayer, false);
+    else goTurn(next, next === g.startPlayer && !wasStart);
+    return null;
+  }
+  g.turn = to(g.turn);
+  if (starting && startPlayed) g.startDone--;
+  g.passed = (g.passed || []).filter(p => p !== r).map(to);
+  g.challenges = g.challenges.filter(c => c.p !== r).map(c => ({ ...c, p: to(c.p) }));
+  if (g.result && g.phase === 'result') {
+    g.result = { ...g.result, gotCard: to(g.result.gotCard), thief: to(g.result.thief), challenges: g.result.challenges.filter(c => c.p !== r).map(c => ({ ...c, p: to(c.p) })) };
+    settleRound(g);
+  }
+  if (g.phase === 'tokens' && allDecided(g)) reveal();
+  return null;
+}
+
 function resetTurnUi() {
   U.pending = null; U.guess = { t: '', a: '' }; U.settle = false;
 }
 
-function checkWinner(preferIdx) {
-  const g = S.game;
-  const order = preferIdx !== undefined && preferIdx !== null ? [preferIdx, ...g.players.keys()] : [...g.players.keys()];
-  for (const i of order) {
-    if (g.players[i].timeline.length >= g.target) { g.winner = i; return true; }
-  }
-  return false;
+// Finale (#35): Hat jemand genug Karten, wird die Runde zu Ende gespielt. Danach gewinnt, wer allein die meisten hat.
+// Bei Gleichstand (null) folgt noch eine ganze Runde.
+function roundWinner(g) {
+  const top = Math.max(...g.players.map(P => P.timeline.length));
+  if (top < g.target) return null;
+  const best = g.players.map((_, i) => i).filter(i => g.players[i].timeline.length === top);
+  return best.length === 1 ? best[0] : null;
 }
+const inFinale = g => g.players.some(P => P.timeline.length >= g.target);
+// Nach dem Aufdecken: Ist die Runde damit vorbei und steht jemand als Sieger fest?
+function settleRound(g) { g.winner = nextUp(g) === g.startPlayer ? roundWinner(g) : null; }
 
 // Startrunde: Startkarte hören, raten, aufdecken
 function loginStart(guess) {
@@ -453,6 +548,7 @@ function reveal() {
   const snap = A.timeline.slice();
   const lines = [];
   let gotCard = null;
+  const before = inFinale(g);
 
   if (g.check.ok) { A.tokens++; lines.push(`${A.name} got title and artist right: +1 token.`); }
 
@@ -485,17 +581,28 @@ function reveal() {
   log(`${c.a} – ${c.t} (${dateLabel(c.id)}): ${gotCard === null ? 'discarded' : 'goes to ' + g.players[gotCard].name}${g.check.ok ? ' · +1 token for ' + A.name : ''}`);
   g.phase = 'result';
   stopMusic();
-  checkWinner(gotCard); // Siegerehrung erst nach dem Aufdecken
+  settleRound(g);   // Siegerehrung erst nach dem Aufdecken
+  if (g.winner === null && inFinale(g)) {
+    if (nextUp(g) === g.startPlayer) lines.push('It\'s a tie at the top – one more round!');
+    else if (!before) lines.push(`${g.players[gotCard].name} has ${g.target} cards! The others can still catch up until the round is over.`);
+  }
 }
 
 function nextTurn() {
+  const g = S.game, i = nextUp(g);
+  goTurn(i, i === g.startPlayer);
+}
+// Spieler i ist dran. roundOver: Damit ist eine Runde vorbei, im Finale kann das Spiel hier enden.
+function goTurn(i, roundOver) {
   const g = S.game;
-  g.turn = (g.turn + 1) % g.players.length;
-  if (g.turn === g.startPlayer) g.round++;
+  g.winner = roundOver ? roundWinner(g) : null;
+  g.turn = i;
+  if (g.winner !== null) { S.screen = 'over'; return; }
+  if (roundOver) g.round++;
   g.current = draw(g);
   g.phase = 'place'; g.slot = null; g.challenges = []; g.passed = []; g.guess = null; g.check = null; g.result = null;
   resetTurnUi();
-  if (g.current === null) { toast('The deck is empty – game over.', 'error'); S.screen = 'over'; return; }
+  if (g.current === null) { g.winner = roundWinner(g); toast('The deck is empty – game over.', 'error'); S.screen = 'over'; return; }
   prepareTrack(g.current);
 }
 
@@ -874,6 +981,14 @@ const ACTIONS = {
     game('pass', { p, on: el.dataset.on === '1' });
   },
   'next'() { game('next'); },
+  'skip-turn'() { game('skip-turn'); },
+  'remove-player'(el) {
+    const g = S.game, i = +el.dataset.i, P = g && g.players[i];
+    if (!P || !confirm(`Remove ${P.name} from the game? They lose their cards and cannot come back to this room.`)) return;
+    // Während der Frage kann es weitergegangen sein: denselben Spieler suchen
+    const k = S.game === g ? g.players.indexOf(P) : -1;
+    if (k >= 0) game('remove', { i: k });
+  },
 
   'quit'() {
     if (!confirm(NET.role === 'host' ? 'End the game for everyone?' : 'Really end the game?')) return;
@@ -895,7 +1010,7 @@ const ACTIONS = {
 };
 
 Object.assign(ACTIONS, LYR.actions);
-const HOST_ONLY = new Set(['ly-market', 'start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
+const HOST_ONLY = new Set(['skip-turn', 'remove-player', 'ly-market', 'start', 'again', 'to-setup', 'quit', 'set-teams', 'set-team-count', 'shuffle-teams', 'seat-team', 'set-market', 'set-diff', 'room-settings', 'draft-remove']);
 
 // Ohne Namen geht es nicht weiter: auf dem Startbildschirm das Profilfenster öffnen, sein Knopf macht dann mit `next` weiter
 function askName(next) {
@@ -955,6 +1070,8 @@ function game(act, data = {}) {
 function runGame(act, d, from) {
   const g = S.game;
   if (!g || S.screen !== 'game' || d.key !== phaseKey(g)) return null; // veraltet: jemand war schneller
+  if (act === 'remove') return isHost(from) ? removePlayer(d.i, from) : null;
+  if (act === 'skip-turn' && g.mode !== 'lyrics') { if (isHost(from)) skipTurn(g); return null; }
   if (g.mode === 'lyrics') return LYR.run(act, d, from);
   const turnOk = controls(g.turn, from);
   switch (act) {
@@ -1412,17 +1529,21 @@ function publicState() {
 function publishIfHost() {
   if (NET.role !== 'host' || NET.status !== 'online') return;
   const st = publicState();
-  const kicked = S.kicked || [];
-  const sig = JSON.stringify([st.screen, st.settings, st.game && { ...st.game, timerLeft: 0 }, U.notice, kicked]);
+  const kicked = S.kicked || [], away = awayCids();
+  const sig = JSON.stringify([st.screen, st.settings, st.game && { ...st.game, timerLeft: 0 }, U.notice, kicked, away]);
   if (sig === U.lastSig) return;
   U.lastSig = sig;
-  NET.publishState({ S: st, notice: U.notice, kicked });
+  NET.publishState({ S: st, notice: U.notice, kicked, away });
 }
 
 function notify(cid, msg) { U.notice = { cid, msg, n: (U.notice ? U.notice.n : 0) + 1 }; }
 
 NET.on('connected', () => {
-  if (NET.role === 'host') { U.lastSig = null; render(); }
+  if (NET.role === 'host') {
+    U.lastSig = null; U.seen = {}; U.hostSince = Date.now();
+    clearTimeout(U.seenT); U.seenT = setTimeout(render, SEEN_MS + 100);   // wer sich bis dahin nicht gemeldet hat, ist offline
+    render();
+  }
   else if (NET.role === 'guest') {
     NET.hello();
     // Verbunden, aber kein Stand vom Host: Den Raum gibt es nicht (oder nicht mehr)
@@ -1460,6 +1581,7 @@ NET.on('ready', takeover => {
 NET.on('hello', m => {
   if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
   if ((S.kicked || []).includes(m.cid)) return;
+  (U.seen[m.cid] = U.seen[m.cid] || new Set()).add(String(m.sid || ''));
   const name = String(m.name || '').trim().slice(0, 20) || 'Guest';
   const avatar = cleanAvatar(m.avatar);
   const list = S.settings.players;
@@ -1472,6 +1594,15 @@ NET.on('hello', m => {
     else { list.push({ name, avatar, cid: m.cid }); fixTeams(S.settings); toast(`${name} joined!`); }
   }
   U.lastSig = null;
+  render();
+});
+
+// Gast weg: Verbindung abgebrochen oder Raum verlassen (#36)
+NET.on('bye', m => {
+  if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
+  const open = U.seen[m.cid];
+  if (!open || !open.delete(String(m.sid || ''))) return;   // Abmeldung einer alten Verbindung
+  if (m.left && !open.size && S.screen === 'room') S.settings.players = S.settings.players.filter(p => p.cid !== m.cid);   // Platz im Warteraum frei machen
   render();
 });
 
@@ -1491,6 +1622,7 @@ NET.on('state', msg => {
   const prevKey = prev ? phaseKey(prev) : '';
   const first = !U.netReady;
   S = msg.S;
+  U.away = Array.isArray(msg.away) ? msg.away : [];
   U.netReady = true; U.noRoom = false;
   const g = S.game;
   if (g) {
@@ -1944,7 +2076,7 @@ function roomView() {
       const team = st.teams && validTeam(st, p.team) ? TEAMS[p.team] : null;
       const color = team ? team.color : COLORS[idx % COLORS.length];
       const me = online && p.cid === NET.cid;
-      const tag = me ? 'you' : online && idx === 0 ? 'host' : online && !p.cid ? 'here' : '';
+      const tag = isAway(p) ? 'offline' : me ? 'you' : online && idx === 0 ? 'host' : online && !p.cid ? 'here' : '';
       const editable = !guest || me;
       seats += `<button type="button" class="rseat taken ${me ? 'me' : ''} ${team ? 'teamed' : ''} ${idx >= prevN ? 'sit' : ''}" style="${roomSeatPos(k)};--pc:${color};--d:${(idx - prevN) * 70}ms" data-act="seat" data-i="${idx}" ${editable ? '' : 'tabindex="-1"'} title="${esc(p.name)}${team ? ' · Team ' + team.name : ''}">
         ${avatarHtml({ ...p, color }, 'seat-av')}
@@ -2140,6 +2272,7 @@ function roomSettingsModal() {
 function rulesHtml() {
   return `<div class="rules-body">
     <p><b>Goal:</b> Be the first to get the set number of cards (default 10) into your timeline – your start card counts. You don't need the exact year, only whether a song is older or newer than the others.</p>
+    <p><b>Final round:</b> Once someone has enough cards, the round is played to the end so everyone gets the same number of turns. Then the most cards win. Tied at the top? Another full round, until one player is ahead.</p>
     <p><b>Start:</b> The order is drawn at random, then it goes clockwise. Everyone starts with 1 token and a face-down start card. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed and starts your timeline.</p>
     <p><b>Your turn:</b> Listen, drag the card into your timeline, type title and artist and log everything in. Title and artist right (with several artists one is enough) = +1 token – whether the position is right or not. Only the player whose turn it is can earn tokens this way.</p>
     <p><b>Placing tokens:</b> After you log in, the others have ${TIMER_MS / 1000} seconds to drop a token into your timeline – where they think the song really belongs. First come, first served on each gap; the others take another gap or pull their token back. Don't want to place one? Tap <b>No token</b> – once everyone with a token has done that, the card is revealed right away.</p>
@@ -2207,8 +2340,8 @@ function seatHtml(g, i, k) {
     return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
   }).join('')}</div>`;
   const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
-  return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
-    <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span></div></div></div>
+  return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
+    <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}${awayTag(P)}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span></div></div>${removeBtn(P, i)}</div>
     ${fan}
   </div>`;
 }
@@ -2267,8 +2400,9 @@ function tableHtml(g) {
 }
 
 // Aufdecken: einmal pro Ergebnis animieren (nicht nach dem Neuladen der Seite)
+const revealKey = g => `${g.round}|${g.phase}|${g.result.cardId}`;   // ohne Platznummern: Entfernen spielt nichts neu ab
 function revealState(g) {
-  const rk = phaseKey(g) + '|' + g.result.cardId;
+  const rk = revealKey(g);
   if (U.revealed !== rk && U.revealing !== rk) {
     if (U.booted && !document.hidden) U.revealing = rk;
     else U.revealed = rk;
@@ -2344,8 +2478,10 @@ function frontControls(g) {
     case 'start':
       return mine
         ? `<div class="foot-main"><p><b>Your start card.</b> Title + artist right = +1 token.</p>${guessInputs('login-start', 'Log in &amp; reveal', false)}</div>`
+        : isAway(A) ? `<div class="foot-main">${awayNote(A)}</div>`
         : `<div class="foot-main"><p><b>${esc(A.name)}</b> is guessing their start card …</p></div>`;
     case 'place': {
+      if (!mine && isAway(A)) return `<div class="foot-main">${awayNote(A)}</div>`;
       if (!mine) return `<div class="foot-main"><p><b>${esc(A.name)}</b> is placing the card – get your token ready (${secs} s).</p></div>`;
       return `<div class="foot-main"><p>${g.slot === null
         ? '<b>Drag the card into your timeline.</b>'
@@ -2427,7 +2563,7 @@ function frontHtml(g) {
   return `<section class="front" style="--pc:${A.color};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
       ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${NET.role !== 'local' && !A.crew && A.cid === NET.cid ? 'Your timeline' : `${esc(A.name)}'s timeline`}</div>
-      <span class="muted small">${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
+      <span class="muted small">${inFinale(g) ? '<b class="finale">Final round</b> · ' : ''}${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
     </div>
     <div class="tl-row">
       ${handHtml(g)}
@@ -2529,7 +2665,7 @@ function finishReveal(rk) {
   U.revealed = rk;
   render();
   const g = S.game;
-  if (!g || !g.result || g.result.start || phaseKey(g) + '|' + g.result.cardId !== rk) return;
+  if (!g || !g.result || g.result.start || revealKey(g) !== rk) return;
   const el = document.querySelector('[data-reveal]');
   if (!el) return;
   const r = g.result;
@@ -2566,7 +2702,7 @@ function overView() {
   if (g.mode === 'lyrics') return LYR.overView(g);
   const has = g.winner !== null && g.winner !== undefined;
   const title = has ? `${g.players[g.winner].name} wins!` : 'Game over';
-  const sub = has ? `${g.target} cards in the right order – respect.` : 'The deck is empty.';
+  const sub = has && g.players[g.winner].timeline.length < g.target ? 'Everyone else has left the game.' : has ? `${g.players[g.winner].timeline.length} cards in the right order – respect.` : 'The deck is empty.';
   const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => b.P.timeline.length - a.P.timeline.length || b.P.tokens - a.P.tokens);
   return `<main class="over">
     <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
