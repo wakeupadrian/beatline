@@ -15,10 +15,10 @@ window.NET = (() => {
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
   const rand = (n, chars) => { const a = new Uint32Array(n); crypto.getRandomValues(a); return [...a].map(x => chars[x % chars.length]).join(''); };
-  const cid = localStorage.getItem(CID_KEY) || (() => { const c = rand(12, 'abcdefghijklmnopqrstuvwxyz0123456789'); localStorage.setItem(CID_KEY, c); return c; })();
+  const cid = LS.get(CID_KEY) || (() => { const c = rand(12, 'abcdefghijklmnopqrstuvwxyz0123456789'); LS.set(CID_KEY, c); return c; })();
 
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(NET_KEY)); } catch { saved = null; }
+  try { saved = JSON.parse(LS.get(NET_KEY)); } catch { saved = null; }
   let role = saved && saved.role || 'local';   // 'local' | 'host' | 'guest'
   let room = saved && saved.room || null;
   let name = saved && saved.name || '';
@@ -34,10 +34,10 @@ window.NET = (() => {
   let sid = '';                                // Kennung dieser Verbindung: So zählt nur die Abmeldung der richtigen (#36)
 
   const base = () => PREFIX + room;
-  const persist = () => localStorage.setItem(NET_KEY, JSON.stringify(role === 'local' ? null : { role, room, name, avatar }));
+  const persist = () => LS.set(NET_KEY, JSON.stringify(role === 'local' ? null : { role, room, name, avatar }));
   const setStatus = s => { if (s !== status) { status = s; H.status(s); } };
 
-  const stored = () => { try { return JSON.parse(localStorage.getItem(NET_KEY)); } catch { return null; } };
+  const stored = () => { try { return JSON.parse(LS.get(NET_KEY)); } catch { return null; } };
 
   // ---------- Nur ein Host-Tab (#40) ----------
   // Der Tab mit dem Web Lock ist Host. Weitere Tabs warten, ohne zu senden oder zu speichern, und übernehmen,

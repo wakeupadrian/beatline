@@ -4,9 +4,9 @@
 
 window.MUSIC = (() => {
   const CACHE_KEY = 'jg.itcache.v3';  // v3: mit Cover, Originalalben bevorzugt
-  try { localStorage.removeItem('jg.itcache.v1'); localStorage.removeItem('jg.itcache.v2'); } catch { /* egal */ }
+  try { LS.del('jg.itcache.v1'); LS.del('jg.itcache.v2'); } catch { /* egal */ }
   let cache = {};
-  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { cache = {}; }
+  try { cache = JSON.parse(LS.get(CACHE_KEY)) || {}; } catch { cache = {}; }
   // „Nicht gefunden“ wird nicht mehr dauerhaft gemerkt: bei einer kurzen Apple-Sperre sähe das sonst für immer so aus
   for (const k in cache) if (!cache[k]) delete cache[k];
   // Apple kann Adressen ändern, darum werden Einträge nach 30 Tagen neu geholt. Ältere ohne Datum zählen ab heute.
@@ -14,7 +14,7 @@ window.MUSIC = (() => {
   for (const k in cache) if (!cache[k].at) cache[k].at = Date.now();
   const fresh = k => k in cache && Date.now() - cache[k].at < MAX_AGE;
   const miss = new Set();   // nur für diese Sitzung
-  const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
+  const saveCache = () => { try { LS.set(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
 
   // Anfrage an Apple mit Zeitgrenze. Der Fehler landet bei retryTrack() in app.js, das es später erneut versucht.
   const TIMEOUT_MS = 8000;
