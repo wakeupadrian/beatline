@@ -6,7 +6,7 @@ window.SFX = (() => {
   // Eigene Lautstärke für jeden Klang (0–1), unabhängig vom Song
   const KEY = 'jg.sfxvol';
   const vols = { login: 0.8, tick: 0.8 };
-  try { Object.assign(vols, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* Standard */ }
+  try { Object.assign(vols, JSON.parse(LS.get(KEY)) || {}); } catch { /* Standard */ }
   const ac = () => {
     if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
     if (ctx.state === 'suspended') ctx.resume();
@@ -79,7 +79,7 @@ window.SFX = (() => {
 
   return {
     level: kind => vols[kind],
-    setLevel(kind, v) { vols[kind] = Math.max(0, Math.min(1, v)); localStorage.setItem(KEY, JSON.stringify(vols)); },
+    setLevel(kind, v) { vols[kind] = Math.max(0, Math.min(1, v)); LS.set(KEY, JSON.stringify(vols)); },
     onDuck(fn) { duck = fn; },
     login() { run(loginSound); },
     tick(last) { run(tickSound, !!last); },

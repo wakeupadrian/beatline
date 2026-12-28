@@ -57,11 +57,12 @@ Someone lost their connection? Their seat shows **offline**. The host can **skip
 - After a card is revealed, the player whose turn is next (or the host) taps **Next** – everyone else sees who they're waiting for.
 - **Teams:** up to 4 – red, blue, purple, green. In the waiting room everyone keeps their own seat and picture; tap your seat to pick your team (the host can also move people). In the game each team gets one seat with all member pictures, a shared timeline and shared tokens. Every member can drag and type on their own device. At least 2 teams need players to start.
 - Everyone starts with **1 token** and a **face-down start card**. Each start card is played in turn – type title and artist correctly for +1 token. Then it's revealed.
-- **Your turn:** listen → drag the face-down card into your timeline → type title and artist → **Log in**.
+- **Your turn:** listen → drag the face-down card into your timeline (or tap it, then tap a gap) → type title and artist → **Log in**.
 - Title and artist right = +1 token, whether the position is right or not. Only the player whose turn it is can earn tokens this way. No token limit.
 - After you log in, the others have **10 seconds**: drag a token from the tray next to the timeline into the gap where they think the song belongs (or tap a token, then a gap). First come, first served on each gap. Don't want to place one? Tap **No token**. As soon as everyone else with a token has decided – placed a token or tapped No token – the card is revealed without waiting for the timer. Until then you can still change your mind. If nobody else has a token, the card is revealed right away.
 - **Reveal:** placed right → you keep the card. Wrong, but a token is right → its owner gets the card. Otherwise it's discarded. Placed tokens are always gone.
 - Tokens can only be used for placing.
+- **Keyboard:** Tab and Enter are enough for a whole turn – Enter on the card, Enter on a gap, type, **Log in**. Esc closes windows.
 - Same year as a card in the timeline? It may go right before or after it.
 - **Difficulty Month/Year:** cards show month and year (e.g. “Mar 2021”) and the order has to be right down to the month; only the same month and year may go either side. Good for rounds within one decade. Only songs with a known release month are in the deck.
 - Once someone has **10 cards** (start card counts), the round is played to the end. Then the most cards win. Tied at the top? Another full round, until one player is ahead.
@@ -129,6 +130,7 @@ The years come from my knowledge, not from a database – if a year looks wrong,
 | `deutschrap.js` | Deck “Deutschrap”: German rap from the 90s until today (own songs plus German rap from the other lists, listed by Apple id) |
 | `lyrics.js` | Lyrics mode: rules, YouTube player, answer check, screens |
 | `lyricsync.js` | Lyrics mode: for each song the YouTube video and up to 3 stopping points in the hook (no lyrics) |
+| `store.js` | Saves data in the browser, also copes with blocked or full storage |
 | `style.css` | Design |
 | `Beatline starten.command` | Starts the local server |
 

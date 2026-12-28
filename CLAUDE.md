@@ -37,8 +37,8 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 - **Lokal starten:** `Beatline starten.command` doppelklicken, oder `python3 -m http.server 8765 --bind 127.0.0.1` im Ordner. Dann http://127.0.0.1:8765/.
 - **Musik:** iTunes Search API (`itunes.apple.com/search`), 30-s-`previewUrl` direkt im `<audio>`. Kein Konto, kein Spotify (Spotify wurde bewusst entfernt: brauchte Premium und Login).
 - **Online:** öffentlicher MQTT-Broker HiveMQ (`wss://broker.hivemq.com:8884/mqtt`), Host-autoritativ.
-- **Speicher:** alles in `localStorage`, kein Server.
-- **Seiten-Zoom** (`fitZoom()` in `app.js`): Die Seite skaliert sich per CSS-`zoom` auf `<html>` selbst aufs Fenster, damit niemand Cmd +/– braucht (geht auf dem iPad nicht). Jede Ansicht hat eine Zielhöhe (`ZOOM_H`); Fenster bis 760 px Breite (Handy hochkant) bleiben ohne Zoom. Folgen für neuen Code:
+- **Speicher:** alles in `localStorage`, kein Server. Zugriff nur über `LS.get/set/del` (`store.js`), nie direkt: Bei gesperrtem oder vollem Speicher würde sonst die Seite abstürzen (#42).
+- **Seiten-Zoom** (`fitZoom()` in `app.js`): Die Seite skaliert sich per CSS-`zoom` auf `<html>` selbst aufs Fenster, damit niemand Cmd +/– braucht (geht auf dem iPad nicht). Jede Ansicht hat eine Zielhöhe (`ZOOM_H`); Handys (hochkant bis 760 px Breite, quer bis 1000 × 500 px) bleiben ohne Zoom und haben ein eigenes Layout; die Bedingung steht gleichlautend in `PHONE` (`app.js`) und an den Handy-Blöcken in `style.css`. Zoomt jemand im Browser (Cmd +), erkennt das `browserZoom()` und rechnet es nicht wieder heraus (#46). Folgen für neuen Code:
   - In `style.css` keine `vh`/`vw`, sondern `calc(var(--vh, 1vh) * N)` bzw. `--vw`.
   - In JS Maße über `box(el)` statt `getBoundingClientRect()` und `ptX(e)`/`ptY(e)` statt `clientX`/`clientY`, sonst sitzen gezogene Karten neben dem Finger.
 - **Design** (#26, „Klavierlack, Messing, Streifen“): Farben, Schriften und Materialien stehen als Variablen oben in `style.css`. Dunkel ist der Standard, hell nur nach Umschalten (`jg.theme`). Tisch, Plattenspieler, Fernseher und Karten sehen in beiden Modi gleich aus (`--sleeve`, `--cream`, `--brass`, `--gold`).
@@ -59,8 +59,9 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 
 | Datei | Inhalt |
 |---|---|
-| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: songs → playlist → hiphop → german → whitegirl → deutschrap → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
+| `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: store → songs → playlist → hiphop → german → whitegirl → deutschrap → match → sfx → music → mqtt (CDN) → avatars → net → lyricsync → lyrics → app |
 | `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
+| `store.js` | `window.LS`: localStorage, der bei gesperrtem oder vollem Speicher nicht abstürzt |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
 | `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
 | `hiphop.js` | Deck „Hiphop & RnB“: `HIPHOP_FROM_PLAYLIST` (Apple-ids von 984 Songs aus `playlist.js`, nicht doppelt gespeichert) + 443 eigene Songs mit Charts-Feld `"H"`. Zusammen 1.426 Karten (eine Apple-id steht in `playlist.js` doppelt, zählt einmal) |
@@ -122,7 +123,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 492 von 515 haben einen Monat.
 - `playlist.js` wird nach `songs.js` geladen und hängt hinten an, damit die Indizes der Chart-Songs gleich bleiben. Jahr/Monat dort = Veröffentlichung von Album bzw. Single laut Apple Music; ausgegraute Spotify-Titel und Songs ohne Datum sind nicht drin.
 - `Apple-id`: Track-Nummer bei Apple Music, bevorzugt die **Explicit-Version** (die Apple-Suche liefert nur noch zensierte). Alle Songs haben eine; Songs ganz ohne Apple-Vorschau wurden entfernt (u. a. Tic Tac Toe, „Wir sind wir“, „Horny '98“, „Friesenjung“ – davon gibt es bei Apple nur Klingelton/Sped-up). Bei der Auswahl werden Remixe, Live-, DJ-Mix-, Sped-up- und Neuaufnahme-Versionen gemieden; wo Apples Suche nur solche zeigt, wurde das Original über die Songliste des Künstlers bzw. das Originalalbum gesucht. Neue Songs ohne id gehen auch, dann sucht das Spiel nach Interpret + Titel.
-- Die **Karten-id ist der Index in `SONGS`**. Zeilen einfügen/verschieben ändert Indizes, laufende gespeicherte Partien passen dann nicht mehr (nur ein lokales Problem, nach Neustart der Partie ok).
+- Die **Karten-id ist der Index in `SONGS`**. Zeilen einfügen/verschieben ändert Indizes, laufende gespeicherte Partien passen dann nicht mehr. Der Spielstand merkt sich darum die Songliste (`songVer`: Anzahl + Prüfsumme); passt sie beim Laden nicht, verwirft `loadLocal()` die Partie mit Hinweis (#42). Hinten angehängte Songs stören nicht.
 - Jahre stammen ursprünglich aus Modellwissen; Monate aus der Wikipedia-Infobox (vor Wikidata, weil Wikidata-P577 oft Chart- statt Release-Daten hat). Bei Widerspruch zwischen Quellen wurde das frühere Datum genommen.
 
 **Profilbild** (`avatars.js`): `{ id, name, src, tags }`
@@ -139,6 +140,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
   - `S.game`: `{ teams, target, months, deck, discard, players: [{name, avatar, members, color, tokens, timeline, start, cid, crew?, cids?}], turn, startPlayer, startDone, round, phase, current, slot, guess, check, challenges: [{p, slot}], timerEnd, result, log, winner }`
 - **`U`** = reiner Oberflächenzustand (Modals, Drag, Animationen, Track-Cache), wird nicht gespeichert.
 - **Rendern:** `render()` baut die ganze Seite per `innerHTML` neu. Fokus und Textauswahl werden über Element-ids wiederhergestellt. Reihenfolge der Ansichten: Gast verbindet sich → `connectingView`, Einladungslink → `joinView`, `game` → `gameView`, `over` → `overView`, `room`/online → `roomView`, sonst `homeView`. Darüber `modals()` (eigenes Profil und Spielregeln: `homeModals()`, Platz bearbeiten, Raumeinstellungen, Bildauswahl, Toast). Wer ohne Namen „Create room“ oder „Join“ tippt, bekommt über `askName()` erst das Profilfenster und macht danach dort weiter.
+- **Tastatur und Screenreader** (#43): Die eigene Karte geht auch ohne Ziehen: antippen oder Enter (`card-pick`, `U.picked`), dann eine Lücke (`slot`). `restoreFocus()` stellt nach jedem Zeichnen den Fokus wieder her (Element über `focusSel()`, also `id` oder `data-*`), sperrt bei offenem Fenster den Hintergrund und gibt den Fokus beim Schließen zurück. Neue Fenster brauchen dafür nur `role="dialog"` und `aria-label`. `say()` liest über `#live` vor, `toast()` tut das von selbst.
 - **Klicks:** Event-Delegation über `data-act="…"` → Objekt `ACTIONS`. Eingabefelder über `data-bind`. Aktionen in `HOST_ONLY` darf online nur der Host.
 - **Spielzüge:** `game(act, data)` → lokal/Host führt `runGame()` aus, Gast schickt per `NET.sendAction` an den Host. Jede Aktion trägt `key = phaseKey(g)`; veraltete Aktionen (jemand war schneller) werden ignoriert. `controls(p, from)` prüft, ob ein Gerät für Spieler `p` handeln darf.
 - **Reihenfolge-Logik:** `when(id)` liefert den Sortierwert (Jahr bzw. Jahr·12+Monat im Monatsmodus), `slotValid()`, `insertSorted()`, `dateLabel(id)` für die Kartenbeschriftung.
@@ -204,6 +206,9 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Pause-Knopf am Plattenspieler (#8), aufgedeckte Karten antippen zeigt sie groß und spielt sie an (#10).
 - Lyrics: Fernseher im Warteraum (#15), keine Untertitel (#14), kein Weiterspielen nach dem Stopp (#16), nur Hook-Zeilen (#17).
 - Beide Modi: Startspieler wird am Tisch ausgelost (#22), „Next“ nur für den nächsten Spieler oder den Host (#21).
+- Alter Spielstand, gesperrter oder voller Speicher führen nicht mehr zu einer leeren Seite (#42).
+- Timeline komplett mit Tastatur und Screenreader spielbar, Karte antippen statt ziehen (#43).
+- Handy quer mit eigenem Layout, Browser-Zoom wirkt, lange Namen und Emoji in Namen, Songsuche ab zwei Zeichen und in jeder Schrift (#46).
 - Neues Design auf allen Seiten (#26): dunkel als Standard, Logo „das b“, Profil als Knopf oben rechts, Vorschaubild für geteilte Links (`preview.jpg`).
 - Online: Gäste sehen, wenn der Host weg ist oder sie entfernt wurden, falsche Codes enden mit „Room not found“ (#39), pro Browser ist nur ein Tab Host (#40), Offline-Spieler lassen sich überspringen oder entfernen (#36).
 - Timeline: Im Finale wird die Runde zu Ende gespielt, Gleichstand geht in die Verlängerung (#35).

@@ -86,6 +86,8 @@ h1, h2, h3 { font-family: var(--display); font-weight: 600; margin: 0 0 .5em; }
 h1 { font-weight: 500; letter-spacing: -.01em; }
 h3 { font-size: 24px; line-height: 1.15; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[tabindex="-1"]:focus { outline: none; }   /* Fenster und Zeitstrahl bekommen den Fokus nur als Startpunkt für Tab */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ico { display: block; }
 p.center { text-align: center; }
 
@@ -298,7 +300,7 @@ main.game { max-width: 1240px; padding-top: 4px; container-type: inline-size; }
 .front.enter { animation: enter .55s cubic-bezier(.2,.9,.3,1.1); }
 @keyframes enter { from { transform: translateY(26px) scale(.98); opacity: 0; } }
 .front-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-.fh-who { display: flex; align-items: center; gap: 11px; font-family: var(--display); font-size: 27px; line-height: 1.15; font-weight: 500; }
+.fh-who { display: flex; align-items: center; gap: 11px; font-family: var(--display); font-size: 27px; line-height: 1.15; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .fh-who .avatar { font-family: var(--body); width: 32px; height: 32px; font-size: 14px; border-radius: 9px; }
 .front-head .muted.small { font-size: 15px; }
 .tl-wrap { overflow-x: auto; overflow-y: hidden; padding: 20px 6px 12px; margin: 0 -6px; scrollbar-width: thin; }
@@ -357,6 +359,11 @@ body.is-dragging .slot:hover > .tcard, body.calm .slot:hover > .tcard, body.is-d
 .hand { flex: none; width: var(--cw); min-height: calc(var(--cw) * 1.6); }
 .hand-card { rotate: -5deg; animation: float 2.6s ease-in-out infinite; }
 .hand-card:hover { animation-play-state: paused; }
+.tcard.picked { box-shadow: 0 0 0 4px var(--accent), 0 0 26px rgba(240,190,110,.55); }
+/* Lücken-Knöpfe sind 0 px breit: den Fokusrahmen bekommt der Kreis */
+button.tgap:focus-visible { outline: none; }
+button.tgap:focus-visible .drop { background: var(--accent-soft); outline: 3px solid var(--accent); outline-offset: 2px; }
+.timeline.tok-open button.tgap:focus-visible .drop { background: var(--accent); }
 @keyframes float { 50% { translate: 0 -6px; } }
 .draggable { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .drag-hidden { visibility: hidden; animation: none !important; }
@@ -453,6 +460,7 @@ button.tgap.has { cursor: pointer; }
 
 /* Ende */
 .over-head { display: flex; align-items: center; gap: 22px; margin: 10px 0 18px; }
+.over-head > div { min-width: 0; overflow-wrap: anywhere; }
 .over-head h1 { font-size: clamp(32px, calc(var(--vw, 1vw) * 5), 56px); margin: 0; }
 .ranking { display: flex; flex-direction: column; gap: 12px; }
 .rank { display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; box-shadow: var(--shadow); }
@@ -465,9 +473,10 @@ button.tgap.has { cursor: pointer; }
 .mini-cards { display: flex; gap: 9px; flex-wrap: wrap; --cw: 74px; min-width: 0; }
 .over-actions { display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap; margin: 22px 0 10px; }
 .over-actions p { margin: 0; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   .rank { grid-template-columns: 1fr; gap: 10px; }
-  .mini-cards { --cw: 70px; }
+  .mini-cards { --cw: 84px; }
+  .tcard .ct, .tcard .ca { font-size: max(10px, calc(var(--cw, 116px) * .11)); }
   .tl-row { flex-wrap: wrap; }
   .tl-col { flex: 1 0 100%; max-width: 100%; }
   .tok-tray { border-left: 0; border-top: 1px dashed var(--edge); padding: 10px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
@@ -506,7 +515,7 @@ code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
 .prow .tag { margin-top: 9px; }
 
 /* ===== Handy ===== */
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   main { padding: 14px; }
   .top { padding: 8px 14px; }
   .brand-name, .top-home .brand-name { font-size: 24px; }
@@ -612,7 +621,7 @@ code.link { flex: 1 1 260px; word-break: break-all; padding: 8px 10px; }
 .song-q { flex: 1; min-width: 0; font-size: 17px; padding: 11px 0; border: 0; background: none; border-radius: 0; outline: none !important; }
 .sc-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 /* Startbildschirm (außer Handy): Treffer liegen als Kasten über dem Streifen */
-@media (min-width: 761px) {
+@media (min-width: 1001px), (min-width: 761px) and (min-height: 501px) {
   .home .sc-out { margin-top: 8px; padding: 6px 14px 10px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); box-shadow: var(--shadow); }
   .home .sc-list { max-height: 92px; overflow-y: auto; margin: 0; gap: 0; }
   .home .sc-list .sc-hit { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 7px 0; }
@@ -711,7 +720,7 @@ button.rseat.open:hover .rs-plus { background: #3a2a18 !important; transform: sc
 .smodal dl > div { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
 .smodal dt { flex: 0 0 76px; color: var(--ink-2); font-weight: 700; }
 .smodal dd { margin: 0; min-width: 0; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   .smodal { flex-direction: column; align-items: stretch; gap: 14px; }
   .sm-cover { flex: none; width: min(230px, 62%); align-self: center; }
 }
@@ -736,7 +745,7 @@ button.rseat.open:hover .rs-plus { background: #3a2a18 !important; transform: sc
 .av-opt.sel { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--card); }
 .av-opt .avatar.opt { width: 64px; height: 64px; border-radius: 16px; font-size: 24px; --pc: var(--accent); }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   .narrow .top-home { padding: 12px 18px; }
   .narrow .home { padding: 4px 18px 0; gap: 14px; }
   .narrow .home-stage { position: relative; height: max(266px, calc(var(--vh, 1vh) * 100 - 580px)); margin-top: -28px; }
@@ -799,7 +808,7 @@ button.rseat.open:hover .rs-plus { background: #3a2a18 !important; transform: sc
 .rank-av.crew .crew-av { width: 36px; height: 36px; font-size: 14px; border-radius: 11px; margin-left: -12px; }
 .rank-av.crew .crew-av:first-child { margin-left: 0; }
 .ranking.teams .rank { grid-template-columns: 290px 1fr; }
-@media (max-width: 760px) { .ranking.teams .rank { grid-template-columns: 1fr; } }
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) { .ranking.teams .rank { grid-template-columns: 1fr; } }
 
 /* ===== Lyrics-Modus ===== */
 .game-tabs { display: inline-flex; gap: 26px; }
@@ -889,7 +898,7 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
 .ly-warn-bar { margin: 6px 0 0; padding: 6px 12px; border-radius: 10px; background: #ffe27a; color: #3a2a00; font-weight: 800; font-size: 14px; text-align: center; animation: blink 1.4s ease-in-out infinite; }
 .ly-main { display: flex; align-items: center; gap: 14px; min-height: 150px; }
 .ly-card-col { flex: none; width: 132px; display: flex; justify-content: center; padding-top: 6px; }
-.ly-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.ly-mid { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: center; }
 .ly-reveal-card { --cw: 80px; flex: none; animation: sol-in .5s cubic-bezier(.2,.9,.3,1.4); }
 
 /* Die Zeile */
@@ -947,7 +956,7 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
 .ly-buzz-note { min-height: 16px; font-size: 12px; font-weight: 800; color: var(--ink-2); text-align: center; line-height: 1.2; }
 .ly-buzzer.live + .ly-buzz-note { color: var(--bad); }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (max-height: 500px) {
   main.game.ly { height: auto; min-height: 0; padding: 6px 8px 10px; }
   .ly .ly-table { min-height: 0; }
   /* Handy: Knopfleiste weg, Lämpchen sitzt oben im Rahmen; Bildschirm bleibt mindestens 200 px hoch (YouTube) */
@@ -964,7 +973,7 @@ main.game.ly { display: flex; flex-direction: column; gap: 8px; height: calc(var
   .ly-main { gap: 8px; min-height: 120px; }
   .ly-card-col { width: auto; }
   .ly-card-col:empty { display: none; }
-  .ly-reveal-card { --cw: 56px; }
+  .ly-reveal-card { --cw: 84px; }
   .ly-buzz-col { width: 80px; }
   .ly-buzzer { width: 74px; height: 74px; border-width: 2.5px; }
   .ly-buzzer span { font-size: 19px; }
