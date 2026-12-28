@@ -46,6 +46,7 @@ window.MATCH = (() => {
     return x.replace(/[^a-z0-9]/g, '');
   }
 
+  // Zahl der Tippfehler zwischen zwei Wörtern (Levenshtein), auch für lyrics.js
   function lev(a, b) {
     if (a === b) return 0;
     const m = a.length, n = b.length;
@@ -191,5 +192,5 @@ window.MATCH = (() => {
     return { title: t, artist: a, ok: t && a };
   }
 
-  return { check, titleOk, artistOk, titleLoose, artistLoose, norm };
+  return { check, titleOk, artistOk, titleLoose, artistLoose, norm, lev };
 })();

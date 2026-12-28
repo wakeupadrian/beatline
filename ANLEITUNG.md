@@ -1,6 +1,6 @@
 # Beatline – the music timeline game
 
-A 30-second preview plays, you drag the card into your timeline and type title and artist. Get 10 cards in the right order to win. 2–8 players, solo or in up to 4 teams, ~520 chart hits from Germany and the USA (1976–2025).
+A 30-second preview plays, you drag the card into your timeline and type title and artist. Get 10 cards in the right order to win. 2–8 players, solo or in up to 4 teams, more than 3,200 songs from 1975 to 2026 in eight decks.
 
 ## Start
 

@@ -178,6 +178,40 @@ test('Sieg: wer genug und die meisten Karten hat, danach Endstand', () => {
   assert.equal(g.winner, 0);
 });
 
+// Spielt den Zug von Spieler `g.turn` mit einer Karte, die richtig (hinter 1960) oder falsch gelegt wird
+function playTurn({ g, act, add }, right) {
+  g.current = add(2001);
+  act('slot', { i: right ? g.players[g.turn].timeline.length : 0 });
+  act('login', WRONG);
+  act('next');
+}
+
+test('Finale: die Runde wird zu Ende gespielt, die meisten Karten gewinnen (#35)', () => {
+  const T = atPlace([1980, 2000], 1990, { target: 3 }), { S, g } = T;
+  g.players.forEach(P => { P.tokens = 0; });
+  g.players[1].timeline = [1960, 1970, 1980].map(y => T.add(y));   // Spieler 1 ist schon einen weiter
+  playTurn(T, true);
+  assert.equal(S.screen, 'game', 'Spieler 0 hat genug Karten, die anderen sind noch dran');
+  assert.equal(g.turn, 1);
+  playTurn(T, true);
+  assert.equal(S.screen, 'game');
+  playTurn(T, false);
+  assert.equal(S.screen, 'over');
+  assert.equal(g.winner, 1);
+});
+
+test('Finale: bei Gleichstand folgt eine ganze weitere Runde (#35)', () => {
+  const T = atPlace([1980, 2000], 1990, { target: 3 }), { S, g } = T;
+  g.players.forEach(P => { P.tokens = 0; });
+  g.players[1].timeline = [1960, 1970].map(y => T.add(y));
+  for (const right of [true, true, false]) playTurn(T, right);
+  assert.equal(S.screen, 'game', '3 zu 3');
+  assert.equal(g.turn, 0);
+  for (const right of [false, true, false]) { assert.equal(S.screen, 'game'); playTurn(T, right); }
+  assert.equal(S.screen, 'over');
+  assert.equal(g.winner, 1);
+});
+
 test('Teams: ein gemeinsamer Zeitstrahl pro Team, mindestens zwei Teams', () => {
   const players = [0, 1, 0, 1].map((team, i) => ({ name: 'P' + i, avatar: null, team, cid: 'c' + i }));
   const A = setup({ teams: true, teamCount: 2, players });

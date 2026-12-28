@@ -8,14 +8,8 @@ const { run } = load();
 const SONGS = run('SONGS'), MATCH = run('MATCH'), LYR = run('LYR');
 const ok = (t, a, title, artist) => MATCH.check({ t, a }, artist, title).ok;
 
-// Diese Songs lehnt die Prüfung heute trotz exakter Eingabe ab (#37). Neue dürfen nicht dazukommen.
-// Sobald #37 behoben ist, die Liste leeren.
-const BEKANNT = new Set(['Wake Me Up Before You Go-Go', 'Last Christmas', 'The Power', 'Rhythm Is a Dancer', 'Yeah!', 'u', 'L$D', 'K.',
-  'Beno!', '//', 'X', 'y', 'FE!N (feat. Playboi Carti)', 'x', 'BA$$', 'Pink!', "Rockin' That Thang", 'Get the Party Started', 'So What',
-  'Raise Your Glass', 'OMG!']);
-
 test('die exakte Schreibweise zählt bei jedem Song', () => {
-  const bad = [...SONGS].filter(s => !ok(s[2], s[1], s[2], s[1]) && !BEKANNT.has(s[2])).map(s => `${s[1]} – ${s[2]}`);
+  const bad = [...SONGS].filter(s => !ok(s[2], s[1], s[2], s[1])).map(s => `${s[1]} – ${s[2]}`);
   assert.equal(bad.length, 0, `Exakt richtige Antwort abgelehnt:\n  ${bad.join('\n  ')}`);
 });
 
@@ -27,6 +21,16 @@ test('großzügig bei Schreibweise, Tippfehlern und Teilantworten', () => {
   assert.ok(ok('Deja Vu', 'Beyonce', 'Déjà Vu', 'Beyoncé & Jay-Z'), 'Akzente, einer von mehreren Interpreten');
   assert.ok(ok('Atemlos', 'Helene Fischer', 'Atemlos durch die Nacht', 'Helene Fischer'), 'Anfang des Titels reicht');
   assert.ok(ok('Umbrella', 'Rihanna', 'Umbrella (feat. JAY-Z)', 'Rihanna'), 'Klammerzusatz egal');
+});
+
+test('Sonderzeichen und Ein-Buchstaben-Titel (#37)', () => {
+  assert.ok(ok('So What', 'Pink', 'So What', 'P!nk'));
+  assert.ok(ok('So What', 'P!nk', 'So What', 'P!nk'));
+  assert.ok(ok('Last Christmas', 'Wham', 'Last Christmas', 'Wham!'));
+  assert.ok(ok('Yeah', 'Usher', 'Yeah!', 'Usher'));
+  assert.ok(ok('BASS', 'Che', 'BA$$', 'Che'));
+  assert.ok(ok('x', 'Ken Carson', 'X', 'Ken Carson'));
+  assert.ok(!ok('y', 'Ken Carson', 'X', 'Ken Carson'));
 });
 
 test('falsche und leere Antworten zählen nicht', () => {

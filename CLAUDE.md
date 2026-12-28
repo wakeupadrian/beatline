@@ -60,7 +60,7 @@ Am Spiel arbeiten zwei Leute, jeweils mit Claude: **Adrian** (`wakeupadrian`, In
 | Datei | Inhalt |
 |---|---|
 | `index.html` | Seite, lädt die Scripts in dieser Reihenfolge: store → songs → playlist → hiphop → german → whitegirl → deutschrap → match → sfx → music → mqtt (CDN) → avatars → guard → net → lyricsync → lyrics → app |
-| `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (~1950 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
+| `app.js` | Spiellogik, Zustand, alle Ansichten, Aktionen, Drag & Drop, Online-Anbindung (knapp 3.000 Zeilen, in Abschnitte `// ---------- … ----------` gegliedert) |
 | `store.js` | `window.LS`: localStorage, der bei gesperrtem oder vollem Speicher nicht abstürzt |
 | `songs.js` | `window.SONGS`: 515 Chart-Songs |
 | `playlist.js` | hängt 1.979 Songs aus Adrians Spotify-Playlist an `SONGS` an (Charts-Feld `"A"`, Deck „Adrian's playlist“) |
@@ -120,7 +120,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 ## Datenformate
 
 **Song** (`songs.js`): `[Jahr, "Interpret", "Titel", Charts, Monat, Apple-id]`
-- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`) oder `"G"` (nur im Deck „German charts“, `german.js`) oder `"W"` (nur im Deck „Whitegirl“, `whitegirl.js`) oder `"R"` (nur im Deck „Deutschrap“, `deutschrap.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js`; das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`, das Deck „German charts“ die Menge `GERMAN`, das Deck „Whitegirl“ die Menge `WHITEGIRL`, das Deck „Deutschrap“ (`RAP_DE`) die Menge `DEUTSCHRAP`, das Deck „All songs mixed“ (`MIX`) die Menge `MIX` (alle Dateien, ohne Doppelte; neue Songs kommen automatisch dazu). Englische `"DE"`-Hits (z. B. Modern Talking) sind nur noch in „Charts – 50 years“.
+- `Charts`: `"DE"`, `"US"`, `"B"` (beide) oder `"A"` (Adrian's playlist, nur in `playlist.js`; erscheint nur in diesem Deck und die Chart-Decks enthalten sie nicht) oder `"H"` (nur im Deck „Hiphop & RnB“, `hiphop.js`) oder `"G"` (nur im Deck „German charts“, `german.js`) oder `"W"` (nur im Deck „Whitegirl“, `whitegirl.js`) oder `"R"` (nur im Deck „Deutschrap“, `deutschrap.js`). Welche Karten in welches Deck kommen, entscheidet `inDeck(market, song, index)` in `app.js` (die Mengen der Zusatz-Decks baut `listDeck()`); das Deck „Hiphop & RnB“ ist die Menge `HIPHOP`, das Deck „German charts“ die Menge `GERMAN`, das Deck „Whitegirl“ die Menge `WHITEGIRL`, das Deck „Deutschrap“ (`RAP_DE`) die Menge `DEUTSCHRAP`, das Deck „All songs mixed“ (`MIX`) die Menge `MIX` (alle Dateien, ohne Doppelte; neue Songs kommen automatisch dazu). Englische `"DE"`-Hits (z. B. Modern Talking) sind nur noch in „Charts – 50 years“.
 - `german.js`: Jahr = Chart-Jahr; Monat nur, wenn Apples Veröffentlichungsdatum zum Jahr passt (bzw. ein Jahr früher liegt, dann zählt das frühere). Sonst `0`: 39 der 78 neuen Songs haben keinen Monat und fehlen im Modus Month/Year.
 - `deutschrap.js`: Jahr = Erstveröffentlichung; Monat laut Apple, `0` bei unsicherem Datum (Platzhalter 1. Januar, Single vor Album, Neuauflage).
 - `Monat`: 1–12 = Monat der Erstveröffentlichung der Single, `0` = unbekannt (Song fehlt dann im Modus Month/Year). 492 von 515 haben einen Monat.
@@ -200,7 +200,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 
 **Live** (alles gepusht, Stand 22.12.2026):
 - Tisch-Design mit Plattenspieler und Covern, Token-Ablage, Drag & Drop, Sounds, Einstellungen (⚙) mit Lautstärkereglern, großzügige Erkennung, Online-Räume.
-- Startbildschirm (Create room / Join room; der Button „Local“ wurde am 21.12.2026 entfernt, `go-local` ist ohne Knopf), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
+- Startbildschirm (Create room / Join room; den Button „Local“ gibt es seit 21.12.2026 nicht mehr), Warteraum am Tisch mit Plätzen, Room settings, Einladungsseite.
 - Ganze Oberfläche auf Englisch, `ANLEITUNG.md` englisch.
 - Profilbilder: Pool mit 146 Bildern, Auswahlfenster mit Suche.
 - Schwierigkeit Year / Month/Year inkl. Monatsdaten in `songs.js`.
@@ -226,6 +226,7 @@ Eigener Spielmodus mit eigenem Startbildschirm-Tab, eigenen Raumeinstellungen un
 - Online: Gäste sehen, wenn der Host weg ist oder sie entfernt wurden, falsche Codes enden mit „Room not found“ (#39), pro Browser ist nur ein Tab Host (#40), Offline-Spieler lassen sich überspringen oder entfernen (#36).
 - Timeline: Im Finale wird die Runde zu Ende gespielt, Gleichstand geht in die Verlängerung (#35).
 - Online-Räume verschlüsselt, Raumcode mit 8 Zeichen, empfangene Daten werden geprüft (`guard.js`), Content-Security-Policy.
+- Aufgeräumt (#47): Deck-Bau in `listDeck()`, toter Code und ungenutzte CSS-Klassen weg, README mit Links.
 - To-dos stehen als Issues im Repo, siehe „Zusammenarbeit über GitHub-Issues“.
 
 Wenn du etwas änderst und pushst, diesen Abschnitt mitpflegen.
