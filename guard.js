@@ -35,7 +35,8 @@ window.GUARD = (() => {
     if (st.mode === 'lyrics') out.mode = 'lyrics';
     if (isObj(st.ly)) {
       out.ly = { market: oneOf(st.ly.market, Object.keys(LYR.DECKS), 'US'), target: int(st.ly.target, 3, 100, 10), lives: int(st.ly.lives, 1, 20, 3),
-        from: int(st.ly.from, 1900, 2100, MIN_YEAR), to: int(st.ly.to, 1900, 2100, MAX_YEAR), customYears: !!st.ly.customYears };
+        from: int(st.ly.from, 1900, 2100, MIN_YEAR), to: int(st.ly.to, 1900, 2100, MAX_YEAR) };
+      if (st.ly.customYears) out.ly.customYears = true;
     }
     return out;
   }
