@@ -1,6 +1,6 @@
 # Beatline – the music timeline game
 
-A 30-second preview plays, you drag the card into your timeline and type title and artist. First to 10 cards in the right order wins. 2–8 players, solo or in up to 4 teams, ~520 chart hits from Germany and the USA (1976–2025).
+A 30-second preview plays, you drag the card into your timeline and type title and artist. Get 10 cards in the right order to win. 2–8 players, solo or in up to 4 teams, ~520 chart hits from Germany and the USA (1976–2025).
 
 ## Start
 
@@ -26,6 +26,8 @@ Keep the Terminal window open while you play.
 ## Playing online
 
 Everyone plays on their own device and hears the songs there. Whoever's turn it is drags and types on their device; the others watch live and place their tokens within the 10 seconds on their own device. First token on a gap owns it.
+
+Someone lost their connection? Their seat shows **offline**. The host can **skip their turn** (they keep cards, tokens and lives) or **remove** them with the ✕ on their seat. Removed players cannot come back to that room.
 
 - No account needed. Moves go through a free public message server (HiveMQ). Anyone who knows the room code could read along, so don't put anything secret in names.
 - Reloaded the page or briefly offline? Just reload and you're back in.
@@ -62,7 +64,7 @@ Everyone plays on their own device and hears the songs there. Whoever's turn it 
 - Tokens can only be used for placing.
 - Same year as a card in the timeline? It may go right before or after it.
 - **Difficulty Month/Year:** cards show month and year (e.g. “Mar 2021”) and the order has to be right down to the month; only the same month and year may go either side. Good for rounds within one decade. Only songs with a known release month are in the deck.
-- First to **10 cards** (start card counts) wins.
+- Once someone has **10 cards** (start card counts), the round is played to the end. Then the most cards win. Tied at the top? Another full round, until one player is ahead.
 
 **When does an answer count?** Generously:
 - Case, accents, punctuation, “The” and extras in brackets don't matter.

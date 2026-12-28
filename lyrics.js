@@ -255,6 +255,28 @@ window.LYR = (() => {
     loadCard();
   }
 
+  // Host nimmt Spieler r aus dem Spiel (#36, aufgerufen aus removePlayer in app.js)
+  function remove(g, r) {
+    const P = g.players[r], onTurn = r === g.turn, was = g.phase, to = shiftIdx(r), n = g.players.length - 1;
+    g.discard.push(...P.cards);
+    if (onTurn && was !== 'reveal' && g.current !== null) g.discard.push(g.current);
+    g.players.splice(r, 1);
+    g.startPlayer = r === g.startPlayer ? r % n : to(g.startPlayer);
+    g.tries = g.tries.filter(t => t.p !== r).map(t => ({ ...t, p: to(t.p) }));
+    g.wrong = g.wrong.filter(p => p !== r).map(to);
+    const buzzerGone = g.buzzer === r;
+    g.buzzer = to(g.buzzer);
+    if (g.result) g.result = { ...g.result, got: to(g.result.got) };
+    g.winner = to(g.winner);
+    g.turn = onTurn ? (r - 1 + n) % n : to(g.turn);
+    const al = alive(g);
+    if (al.length <= 1) { stopClip(); L.loading = null; if (al.length) g.turn = g.winner = al[0]; S.screen = 'over'; return; }
+    if (onTurn && g.winner !== null) { stopClip(); S.screen = 'over'; return; }   // war schon entschieden
+    if (onTurn) { nextTurn(g); return; }
+    if (buzzerGone && was === 'steal') { g.phase = 'buzz'; step(g); g.timerEnd = Date.now() + BUZZ_MS; }
+    if (g.phase === 'buzz' && !eligible(g).length) finish(g, null);
+  }
+
   // Spielzug ausführen (Host). d.key wurde in runGame schon geprüft.
   function run(act, d, from) {
     const g = S.game;
@@ -274,12 +296,16 @@ window.LYR = (() => {
           g.listenEnd = now + (g.clip.stop - g.clip.start) * 1000 + LISTEN_GRACE;
         }
         return null;
-      case 'ly-pass':   // Ausschnitt kam nie an: nächster Spieler, kein Leben weg
-        if (g.phase !== 'listen' || !g.stuck || !mayAdvance(g.turn, from)) return null;
-        lyLog(g, `The song would not play for ${g.players[g.turn].name} – turn skipped, no life lost.`);
+      case 'ly-pass': {   // Zug überspringen, kein Leben weg: Spieler offline (nur Host, #36) oder Ausschnitt kam nie an (#38)
+        const P = g.players[g.turn];
+        const away = (g.phase === 'listen' || g.phase === 'answer') && isAway(P) && isHost(from);
+        if (!away && !(g.phase === 'listen' && g.stuck && mayAdvance(g.turn, from))) return null;
+        lyLog(g, away ? `${P.name} is offline – turn skipped.` : `The song would not play for ${P.name} – turn skipped, no life lost.`);
         g.discard.push(g.current);
+        stopClip();
         nextTurn(g);
         return null;
+      }
       case 'ly-replay': {
         if (g.phase !== 'answer' || !controls(g.turn, from) || g.replays >= 1) return null;
         g.replays++; g.playSeq++;
@@ -569,9 +595,9 @@ window.LYR = (() => {
       const u = coverOf(id);
       return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
     }).join('')}</div>`;
-    return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}">
-      <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}</div>
-        <div class="pl-meta">${P.out ? '<b class="ly-outtag">out</b>' : `<span class="hearts">${hearts(P, g.lives)}</span>`} · ${P.cards.length}/${g.target}</div></div></div>
+    return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${P.out ? 'ly-out' : ''} ${buzzer ? 'ly-buzzing' : ''} ${wrong ? 'ly-wrong' : ''} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}">
+      <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}${awayTag(P)}</div>
+        <div class="pl-meta">${P.out ? '<b class="ly-outtag">out</b>' : `<span class="hearts">${hearts(P, g.lives)}</span>`} · ${P.cards.length}/${g.target}</div></div>${removeBtn(P, i)}</div>
       ${fan}
     </div>`;
   }
@@ -678,11 +704,13 @@ window.LYR = (() => {
   function controlsHtml(g) {
     const A = g.players[g.turn];
     const typer = myTyper(g);
-    if (L.textKey !== keyOf(g)) { L.textKey = keyOf(g); L.text = ''; }
+    const tk = `${g.songNo}|${g.step}|${g.phase}`;   // ohne Platznummer: Entfernen (#36) löscht keine halbe Antwort
+    if (L.textKey !== tk) { L.textKey = tk; L.text = ''; }
     const input = (label) => `<div class="ly-answer">
         <input id="ly-answer" data-bind="ly-answer" value="${esc(L.text)}" placeholder="Type the missing ${g.lyr.n} words …" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send">
         <button class="primary" data-act="ly-submit">${label}</button>
       </div>`;
+    if ((g.phase === 'listen' || g.phase === 'answer') && !controls(g.turn) && isAway(A)) return `<div class="ly-away">${awayNote(A)}</div>`;
     switch (g.phase) {
       case 'draw': return `<p class="ly-msg"><b>Who starts?</b> Drawing a player …</p>`;
       case 'load':
@@ -772,7 +800,7 @@ window.LYR = (() => {
     const has = g.winner !== null && g.winner !== undefined;
     const W = has ? g.players[g.winner] : null;
     const title = has ? `${W.name} wins!` : 'Game over';
-    const sub = !has ? 'The deck is empty.' : W.cards.length >= g.target ? `${g.target} lines completed – respect.` : 'Last one standing.';
+    const sub = !has ? 'The deck is empty.' : W.cards.length >= g.target ? `${W.cards.length} lines completed – respect.` : 'Last one standing.';
     const ranking = g.players.map((P, i) => ({ P, i })).sort((a, b) => (a.i === g.winner ? -1 : b.i === g.winner ? 1 : 0) || b.P.cards.length - a.P.cards.length || b.P.lives - a.P.lives);
     return `<main class="over">
       <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
@@ -879,7 +907,7 @@ window.LYR = (() => {
   }
 
   return {
-    DECKS, isLyrics, settings, idleTv, start, run, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
+    DECKS, isLyrics, settings, idleTv, start, run, remove, publicGame, keyOf, view, overView, after, stopClip, setVolume, duck,
     homeMain, rulesHtml, summary, settingsModal, actions, input, change, resume, correct, count: () => Object.keys(SYNC).length,
   };
 })();
