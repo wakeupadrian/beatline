@@ -1,0 +1,32 @@
+# Prüft jeden Pull Request (und main) auf kaputte Songdaten, Regeln und Seitenfehler. Beschreibung: CLAUDE.md, „Testen“.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Regeln, Antwortprüfung und Songdaten
+        run: node --test test/*.test.js
+      # Nutzt das Chrome, das auf dem Rechner von GitHub schon installiert ist
+      - name: Partie im Browser
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund playwright-core@1.63.0
+          node test/browser.js
