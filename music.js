@@ -4,13 +4,13 @@
 
 window.MUSIC = (() => {
   const CACHE_KEY = 'jg.itcache.v3';  // v3: mit Cover, Originalalben bevorzugt
-  try { localStorage.removeItem('jg.itcache.v1'); localStorage.removeItem('jg.itcache.v2'); } catch { /* egal */ }
+  try { LS.del('jg.itcache.v1'); LS.del('jg.itcache.v2'); } catch { /* egal */ }
   let cache = {};
-  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { cache = {}; }
+  try { cache = JSON.parse(LS.get(CACHE_KEY)) || {}; } catch { cache = {}; }
   // „Nicht gefunden“ wird nicht mehr dauerhaft gemerkt: bei einer kurzen Apple-Sperre sähe das sonst für immer so aus
   for (const k in cache) if (!cache[k]) delete cache[k];
   const miss = new Set();   // nur für diese Sitzung
-  const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
+  const saveCache = () => { try { LS.set(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
 
   const BAD = /karaoke|tribute|made famous|in the style of|cover version|originally performed|instrumental version|backing track|8-bit|lullaby|piano version/i;
   const COMP = /\bhits\b|best of|greatest|compilation|bravo|now that|essential|party|playlist|summer|charts|\bvol\.|anthems|top 40|100 songs|collection/i;

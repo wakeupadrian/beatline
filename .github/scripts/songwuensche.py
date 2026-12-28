@@ -48,7 +48,7 @@ def clean(text):
 def key(text):
     t = unicodedata.normalize('NFD', text.lower())
     t = ''.join(ch for ch in t if not unicodedata.combining(ch))
-    return re.sub(r'[^a-z0-9]+', ' ', t).strip()
+    return re.sub(r'[\W_]+', ' ', t).strip()  # \W statt a-z: auch arabische oder kyrillische Wünsche zählen
 
 
 def collect(path, topics_path):
@@ -84,7 +84,7 @@ def collect(path, topics_path):
     for at, text in sorted(wishes):  # älteste zuerst
         day = at[:10] if re.fullmatch(r'\d{4}-\d{2}-\d{2}', at[:10]) else time.strftime('%Y-%m-%d')
         k = key(text)
-        if len(k) < 3 or k in known:
+        if len(k) < 2 or k in known:
             continue
         known.add(k)
         new.append(f'- [ ] {day} · `{text}`\n')
