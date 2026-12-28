@@ -865,7 +865,7 @@ const ACTIONS = {
     U.modal = null;
     if (await NET.hostElsewhere()) { toast('You already host a room in another tab. Close it first.', 'error'); return; }
     if (NET.role !== 'local') return;   // doppelt getippt
-    S.game = null; S.screen = 'room'; S.kicked = [];
+    S.game = null; S.screen = 'room'; S.kicked = []; S.keys = {};
     S.settings.players = [{ name, avatar: PROFILE.avatar, cid: NET.cid }];
     fixTeams(S.settings);
     U.lastSig = null; U.notice = null;
@@ -1082,8 +1082,8 @@ function askName(next) {
 
 function joinRoom(raw) {
   const name = PROFILE.name.trim();
-  const code = (raw || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Room codes have 5 characters.', 'error'); return; }
+  const code = (raw || '').replace(/[\s-]/g, '').toUpperCase();
+  if (!/^[A-Z0-9]+$/.test(code) || code.length !== NET.codeLen) { toast(`Room codes have ${NET.codeLen} characters.`, 'error'); return; }
   if (!name) { askName('join-room'); return; }
   U.modal = null;
   stopMusic();
@@ -1674,12 +1674,21 @@ NET.on('ready', takeover => {
   resumeGame();
 });
 
-NET.on('hello', m => {
-  if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
+// Jede Geräte-id gehört dem Schlüssel, der sich zuerst mit ihr gemeldet hat (S.keys, wird gespeichert, aber nie verschickt)
+NET.on('trust', (cid, key, isHello) => {
+  if (typeof cid !== 'string' || !/^[a-z0-9]{12}$/.test(cid)) return false;
+  const keys = S.keys = S.keys || {};
+  if (!keys[cid] && isHello && Object.keys(keys).length < 200) keys[cid] = key;
+  return keys[cid] === key;
+});
+
+NET.on('hello', raw => {
+  const m = GUARD.guest(raw);
+  if (NET.role !== 'host' || !m) return;
   if ((S.kicked || []).includes(m.cid)) return;
-  (U.seen[m.cid] = U.seen[m.cid] || new Set()).add(String(m.sid || ''));
-  const name = String(m.name || '').trim().slice(0, 20) || 'Guest';
-  const avatar = cleanAvatar(m.avatar);
+  (U.seen[m.cid] = U.seen[m.cid] || new Set()).add(m.sid);
+  const name = m.name.trim().slice(0, 20) || 'Guest';
+  const avatar = m.avatar;
   const list = S.settings.players;
   const known = list.find(p => p.cid === m.cid);
   if (known) {
@@ -1694,31 +1703,33 @@ NET.on('hello', m => {
 });
 
 // Gast weg: Verbindung abgebrochen oder Raum verlassen (#36)
-NET.on('bye', m => {
-  if (NET.role !== 'host' || !m || typeof m.cid !== 'string') return;
+NET.on('bye', raw => {
+  const m = GUARD.guest(raw);
+  if (NET.role !== 'host' || !m) return;
   const open = U.seen[m.cid];
-  if (!open || !open.delete(String(m.sid || ''))) return;   // Abmeldung einer alten Verbindung
+  if (!open || !open.delete(m.sid)) return;   // Abmeldung einer alten Verbindung
   if (m.left && !open.size && S.screen === 'room') S.settings.players = S.settings.players.filter(p => p.cid !== m.cid);   // Platz im Warteraum frei machen
   render();
 });
 
-NET.on('action', m => {
-  if (NET.role !== 'host' || !m || typeof m.cid !== 'string' || !m.act) return;
-  const err = runGame(m.act, m.data || {}, m.cid);
+NET.on('action', raw => {
+  const m = GUARD.action(raw);
+  if (NET.role !== 'host' || !m || (S.kicked || []).includes(m.cid)) return;
+  const err = runGame(m.act, m.data, m.cid);
   if (err) notify(m.cid, err);
   render();
 });
 
-NET.on('state', msg => {
+NET.on('state', raw => {
+  const msg = GUARD.state(raw);
   if (NET.role !== 'guest' || !msg) return;
   if (msg.closed) { toast('The host closed the room.', 'error'); leaveRoom(); render(); return; }
-  if (Array.isArray(msg.kicked) && msg.kicked.includes(NET.cid)) { toast('The host removed you from this room.', 'error'); leaveRoom(); render(); return; }
-  if (!msg.S) return;
+  if (msg.kicked.includes(NET.cid)) { toast('The host removed you from this room.', 'error'); leaveRoom(); render(); return; }
   const prev = S.game && U.netReady ? S.game : null;
   const prevKey = prev ? phaseKey(prev) : '';
   const first = !U.netReady;
   S = msg.S;
-  U.away = Array.isArray(msg.away) ? msg.away : [];
+  U.away = msg.away;
   U.netReady = true; U.noRoom = false;
   const g = S.game;
   if (g) {
@@ -1849,7 +1860,7 @@ function faceCard(id, cls = '', attrs = '', extra = '') {
   const open = S.screen === 'game' && S.game && S.game.mode === 'lyrics' ? '' : `data-act="song" data-id="${id}" role="button" tabindex="0"`;
   return `<div class="tcard face ${cls}" ${attrs} ${open}>
     <div class="cover">${u ? `<img src="${esc(u)}" alt="" draggable="false">` : vinylSvg(60)}</div>
-    <span class="cy ${byMonth() ? 'mo' : ''}">${dateLabel(id)}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
+    <span class="cy ${byMonth() ? 'mo' : ''}">${esc(dateLabel(id))}</span><span class="ct">${esc(c.t)}</span><span class="ca">${esc(c.a)}</span>${extra}
   </div>`;
 }
 
@@ -1921,13 +1932,13 @@ function chipFace(P) {
 // Team-Platz: Bilder aller Mitglieder nebeneinander
 function faceHtml(P, cls = '') {
   if (!P || !P.crew) return avatarHtml(P, cls);
-  return `<span class="crew ${cls}" style="--pc:${P.color}">${P.crew.slice(0, 4).map(c => avatarHtml({ ...c, color: P.color }, 'crew-av')).join('')}</span>`;
+  return `<span class="crew ${cls}" style="--pc:${esc(P.color)}">${P.crew.slice(0, 4).map(c => avatarHtml({ ...c, color: P.color }, 'crew-av')).join('')}</span>`;
 }
 
 function avatarHtml(p, cls = '', color) {
   const src = avatarSrc(p && p.avatar);
   const c = color || (p && p.color) || 'var(--accent)';
-  return `<span class="avatar ${src ? 'has-img' : ''} ${cls}" style="--pc:${c}">${src ? `<img src="${esc(src)}" alt="" draggable="false">` : esc(initials((p && p.name) || '?') || '?')}</span>`;
+  return `<span class="avatar ${src ? 'has-img' : ''} ${cls}" style="--pc:${esc(c)}">${src ? `<img src="${esc(src)}" alt="" draggable="false">` : esc(initials((p && p.name) || '?') || '?')}</span>`;
 }
 
 // Großes Profilbild + Name (Startbildschirm, Beitritts-Seite, Platz bearbeiten)
@@ -1978,7 +1989,7 @@ function homeView() {
       <div class="home-act">
         <button class="primary cta" data-act="go-online">Create room</button>
         <div class="join-row">
-          <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="5" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code">
+          <input id="net-code" class="code-in" data-bind="netcode" value="${esc(U.netCode)}" maxlength="${NET.codeLen}" placeholder="Room code" autocomplete="off" spellcheck="false" aria-label="Room code">
           <button data-act="join-room">Join</button>
         </div>
       </div>
@@ -2277,7 +2288,7 @@ function songModal() {
     <button class="icon ghost sm-close" data-act="modal-close" aria-label="Close">✕</button>
     <div class="sm-cover">${u ? `<img src="${esc(u)}" alt="">` : vinylSvg(140)}</div>
     <div class="sm-txt">
-      <span class="sm-year">${c.y}</span>
+      <span class="sm-year">${esc(c.y)}</span>
       <h3>${esc(c.t)}</h3>
       <p class="sm-artist">${esc(c.a)}</p>
       <dl>
@@ -2444,10 +2455,10 @@ function seatHtml(g, i, k) {
   const tok = placed ? 'token down' : `<span class="mini-chip"></span>${P.tokens}`;
   const fan = active ? '' : `<div class="fan">${P.timeline.slice(-12).map(id => {
     const u = coverOf(id);
-    return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${dateLabel(id)}</span></span>`;
+    return `<span class="mc" ${u ? `style="background-image:url('${esc(u)}')"` : ''}><span>${esc(dateLabel(id))}</span></span>`;
   }).join('')}</div>`;
   const you = NET.role !== 'local' && controls(i) ? '<span class="you">you</span>' : '';
-  return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${P.color}" ${P.members ? `title="${esc(P.members)}"` : ''}>
+  return `<div class="seat ${active ? 'active' : ''} ${seatSpot(g, i)} ${isAway(P) ? 'is-away' : ''}" data-seat="${i}" style="left:${pos.left};top:${pos.top};translate:${pos.translate};--k:${k};--pc:${esc(P.color)}" ${P.members ? `title="${esc(P.members)}"` : ''}>
     <div class="plate">${faceHtml(P, active ? 'pulse' : '')}<div class="pl-txt"><div class="pl-name">${esc(P.name)}${you}${awayTag(P)}</div><div class="pl-meta">${P.timeline.length}/${g.target} cards · <span class="pl-tok" title="Tokens">${tok}</span></div></div>${removeBtn(P, i)}</div>
     ${fan}
   </div>`;
@@ -2539,7 +2550,7 @@ function frontTimeline(g) {
         html += faceCard(r.cardId, cls, 'data-reveal', `<span class="verdict">${r.activeOk ? '✓' : '✗'}</span>`);
       } else if (ch) {
         const C = g.players[ch.p], win = r.thief === ch.p;
-        html += `<div class="tgap has ${rv.wait ? '' : win ? 'win' : 'lose'}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${chipFace(C)}</span>${win && !rv.wait ? '<span class="mark-s">✓</span>' : ''}</div>`;
+        html += `<div class="tgap has ${rv.wait ? '' : win ? 'win' : 'lose'}" style="--pc:${esc(C.color)}" title="${esc(C.name)}"><span class="chip">${chipFace(C)}</span>${win && !rv.wait ? '<span class="mark-s">✓</span>' : ''}</div>`;
       } else if (!r.activeOk && r.thief === null && i === r.correctSlot && rv.done) {
         html += `<div class="tgap hint" title="This would have been right">here</div>`;
       }
@@ -2567,8 +2578,8 @@ function frontTimeline(g) {
       if (ch) {
         const C = g.players[ch.p], ini = chipFace(C);
         html += controls(ch.p)
-          ? `<button class="tgap has" data-gap="${i}" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${C.color}" title="${esc(C.name)}: pull token back"><span class="chip">${ini}</span></button>`
-          : `<div class="tgap has" data-gap="${i}" style="--pc:${C.color}" title="${esc(C.name)}"><span class="chip">${ini}</span></div>`;
+          ? `<button class="tgap has" data-gap="${i}" data-act="token-withdraw" data-p="${ch.p}" style="--pc:${esc(C.color)}" title="${esc(C.name)}: pull token back"><span class="chip">${ini}</span></button>`
+          : `<div class="tgap has" data-gap="${i}" style="--pc:${esc(C.color)}" title="${esc(C.name)}"><span class="chip">${ini}</span></div>`;
       } else {
         html += tokOpen
           ? `<button class="tgap" data-gap="${i}" data-act="slot" data-i="${i}" aria-label="Place token ${gapName(i)}"><span class="drop"></span></button>`
@@ -2661,7 +2672,7 @@ function tokenTray(g) {
     }
     if (!n) stack = `<span class="chip big empty">${ini}</span>`;
     const you = NET.role !== 'local' && controls(i) ? ' you-pile' : '';
-    return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${P.color}" title="${esc(P.name)}: ${n} Token">
+    return `<div class="tok-pile ${can ? 'can' : ''}${you}" style="--pc:${esc(P.color)}" title="${esc(P.name)}: ${n} Token">
       <div class="tok-stack" style="--h:${Math.max(1, show)}">${stack}</div>
       <div class="tok-lbl"><span>${esc(P.name)}</span><b>${placed ? 'down' : g.phase === 'tokens' && passed(g, i) ? 'no token' : n + '×'}</b></div>
     </div>`;
@@ -2673,7 +2684,7 @@ function frontHtml(g) {
   const A = g.players[g.turn];
   const count = (g.phase === 'result' ? g.result.snap.length : A.timeline.length) + 2;
   const tray = tokenTray(g);
-  return `<section class="front" tabindex="-1" aria-label="Timeline" style="--pc:${A.color};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
+  return `<section class="front" tabindex="-1" aria-label="Timeline" style="--pc:${esc(A.color)};--n:${Math.max(7, count + 1)};--tray:${tray.cols ? tray.cols * 92 + 12 : 0}px">
     <div class="front-head">
       ${g.phase === 'draw' ? '<div class="fh-who">Who starts?</div>' : `<div class="fh-who">${faceHtml(A)}${NET.role !== 'local' && !A.crew && A.cid === NET.cid ? 'Your timeline' : `${esc(A.name)}'s timeline`}</div>
       <span class="muted small">${inFinale(g) ? '<b class="finale">Final round</b> · ' : ''}${A.timeline.length}/${g.target} cards · ${A.tokens} token${A.tokens === 1 ? '' : 's'}</span>`}
@@ -2820,7 +2831,7 @@ function overView() {
   return `<main class="over">
     <div class="over-head">${vinylSvg(110, true)}<div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div></div>
     <section class="ranking ${g.teams ? 'teams' : ''}">
-      ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${P.color}">
+      ${ranking.map(({ P, i }, r) => `<article class="rank ${has && i === g.winner ? 'win' : ''}" style="--pc:${esc(P.color)}">
         <div class="rank-side">
           <span class="rank-n">${r + 1}.</span>
           ${faceHtml(P, 'rank-av')}
@@ -2968,7 +2979,7 @@ function resumeGame() {
   addEventListener('resize', () => { if (!U.drag && !U.tdrag) fitZoom(); });
   const q = new URLSearchParams(location.search);
   const code = q.get('room') || q.get('raum');
-  if (code && NET.role === 'local') U.joinCode = code.toUpperCase().slice(0, 5);
+  if (code && NET.role === 'local') U.joinCode = code.toUpperCase().slice(0, NET.codeLen);
   if (S.screen === 'setup') S.screen = 'home';
   if (NET.role !== 'local') {
     try { NET.resume(); } catch (e) { toast(e.message, 'error'); }
