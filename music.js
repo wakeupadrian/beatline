@@ -9,8 +9,24 @@ window.MUSIC = (() => {
   try { cache = JSON.parse(localStorage.getItem(CACHE_KEY)) || {}; } catch { cache = {}; }
   // „Nicht gefunden“ wird nicht mehr dauerhaft gemerkt: bei einer kurzen Apple-Sperre sähe das sonst für immer so aus
   for (const k in cache) if (!cache[k]) delete cache[k];
+  // Apple kann Adressen ändern, darum werden Einträge nach 30 Tagen neu geholt. Ältere ohne Datum zählen ab heute.
+  const MAX_AGE = 30 * 864e5;
+  for (const k in cache) if (!cache[k].at) cache[k].at = Date.now();
+  const fresh = k => k in cache && Date.now() - cache[k].at < MAX_AGE;
   const miss = new Set();   // nur für diese Sitzung
   const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* voll – egal */ } };
+
+  // Anfrage an Apple mit Zeitgrenze. Der Fehler landet bei retryTrack() in app.js, das es später erneut versucht.
+  const TIMEOUT_MS = 8000;
+  async function getJson(url) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    try {
+      const r = await fetch(url, { signal: ctl.signal }).catch(() => { throw new Error('Apple is not responding'); });
+      if (!r.ok) throw new Error('Apple is not responding (' + r.status + ')');
+      return await r.json();
+    } finally { clearTimeout(timer); }
+  }
 
   const BAD = /karaoke|tribute|made famous|in the style of|cover version|originally performed|instrumental version|backing track|8-bit|lullaby|piano version/i;
   const COMP = /\bhits\b|best of|greatest|compilation|bravo|now that|essential|party|playlist|summer|charts|\bvol\.|anthems|top 40|100 songs|collection/i;
@@ -20,9 +36,7 @@ window.MUSIC = (() => {
 
   async function search(term, country) {
     const url = 'https://itunes.apple.com/search?' + new URLSearchParams({ term, entity: 'song', limit: '25', country, media: 'music' });
-    const r = await fetch(url).catch(() => { throw new Error('Apple is not responding'); });
-    if (!r.ok) throw new Error('Apple search is not responding (' + r.status + ')');
-    return (await r.json()).results || [];
+    return (await getJson(url)).results || [];
   }
 
   function best(results, artist, title) {
@@ -50,9 +64,7 @@ window.MUSIC = (() => {
   // die die Suche nicht mehr liefert. Ein Track fehlt manchmal in einem Store, dann im anderen schauen.
   async function lookup(id) {
     for (const country of ['US', 'DE']) {
-      const r = await fetch('https://itunes.apple.com/lookup?' + new URLSearchParams({ id, country })).catch(() => { throw new Error('Apple is not responding'); });
-      if (!r.ok) throw new Error('Apple is not responding (' + r.status + ')');
-      const x = ((await r.json()).results || []).find(t => t.previewUrl);
+      const x = ((await getJson('https://itunes.apple.com/lookup?' + new URLSearchParams({ id, country }))).results || []).find(t => t.previewUrl);
       if (x) return x;
     }
     return null;
@@ -60,18 +72,26 @@ window.MUSIC = (() => {
 
   // Liefert { url, cover } oder null (nicht gefunden)
   async function resolve(artist, title, appleId) {
+    try { return await find(artist, title, appleId); }
+    catch (e) {   // Apple antwortet nicht: lieber der abgelaufene Eintrag als gar keiner
+      const old = cache['id:' + appleId] || cache[artist + '|' + title];
+      if (old) return old;
+      throw e;
+    }
+  }
+  async function find(artist, title, appleId) {
     if (appleId) {
       const k = 'id:' + appleId;
-      if (k in cache) return cache[k];
+      if (fresh(k)) return cache[k];
       const x = await lookup(appleId);
       if (x) {
-        cache[k] = { url: x.previewUrl, cover: bigCover(x.artworkUrl100 || x.artworkUrl60) };
+        cache[k] = { url: x.previewUrl, cover: bigCover(x.artworkUrl100 || x.artworkUrl60), at: Date.now() };
         saveCache();
         return cache[k];
       }
     }
     const key = artist + '|' + title;
-    if (key in cache) return cache[key];
+    if (fresh(key)) return cache[key];
     if (miss.has(key)) return null;
     const terms = [firstArtist(artist) + ' ' + cleanTitle(title), cleanTitle(title)];
     let hit = null, where = 'DE';
@@ -90,7 +110,7 @@ window.MUSIC = (() => {
       } catch { /* dann eben der Sampler */ }
     }
     if (!hit) { miss.add(key); return null; }
-    cache[key] = { url: hit.previewUrl, cover: bigCover(hit.artworkUrl100 || hit.artworkUrl60) };
+    cache[key] = { url: hit.previewUrl, cover: bigCover(hit.artworkUrl100 || hit.artworkUrl60), at: Date.now() };
     saveCache();
     return cache[key];
   }
@@ -105,17 +125,20 @@ window.MUSIC = (() => {
   const emit = () => listeners.forEach(fn => fn());
   ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'error'].forEach(ev => audio.addEventListener(ev, emit));
 
+  // Ausschnitt lässt sich nicht laden (Adresse veraltet): app.js schlägt den Song frisch nach
+  const onDead = fn => audio.addEventListener('error', () => { if (audio.error) fn(audio.src); });
+
   async function play(url, fromStart) {
     peek.pause();
-    if (audio.src !== url) { audio.src = url; }
+    if (audio.src !== url || audio.error) { audio.src = url; }   // nach einem Fehler neu laden, sonst bleibt es stumm
     else if (fromStart) audio.currentTime = 0;
     await audio.play();
   }
-  function preload(url) { if (audio.paused && audio.src !== url) { audio.src = url; audio.load(); } }
+  function preload(url) { if ((audio.paused || audio.error) && audio.src !== url) { audio.src = url; audio.load(); } }
   const pause = () => audio.pause();
   const stop = () => { audio.pause(); try { audio.currentTime = 0; } catch { /* egal */ } };
   const state = () => ({
-    playing: !audio.paused && !audio.ended,
+    playing: !audio.paused && !audio.ended && !audio.error,
     time: audio.currentTime || 0,
     duration: isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30,
     src: audio.src,
@@ -135,7 +158,7 @@ window.MUSIC = (() => {
 
   async function peekPlay(url) {
     audio.pause();
-    if (peek.src !== url) peek.src = url;
+    if (peek.src !== url || peek.error) peek.src = url;
     await peek.play();
   }
   const peekStop = () => peek.pause();
@@ -155,6 +178,11 @@ window.MUSIC = (() => {
 
   // Song noch einmal frisch nachschlagen (nach einer Apple-Sperre)
   const forget = (artist, title) => miss.delete(artist + '|' + title);
+  // Tote Adresse aus dem Speicher werfen
+  function drop(url) {
+    for (const k in cache) if (cache[k].url === url) delete cache[k];
+    saveCache();
+  }
 
-  return { resolve, details, peekPlay, peekStop, onPeek, forget, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
+  return { resolve, details, peekPlay, peekStop, onPeek, forget, drop, onDead, play, preload, pause, stop, state, setVolume, duck, onChange: fn => listeners.add(fn) };
 })();

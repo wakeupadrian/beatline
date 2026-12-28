@@ -82,6 +82,7 @@ A second game, online only – everyone plays on their own phone or laptop.
 - **Checking:** capitals, punctuation and apostrophes don't matter, small typos in longer words are fine, “gonna” counts as “going to”. Every missing word has to be there.
 - **Out and winning:** at 0 lives you're out and watch the rest. First to 10 cards wins – or the last one with lives left.
 - **Sound:** the song plays on the TV in the middle of the table. If a phone stays silent, tap the TV screen once (the lamp blinks yellow and a hint shows up). YouTube may show a short ad before a song – the game waits for it.
+- **Nothing plays?** If YouTube won't load for the player whose turn it is (often an ad blocker) or the lyrics server doesn't answer, the game pauses and says why. That player or the host can tap **Try again** or, if the song won't play, **Skip this turn**. Nobody loses a life.
 - **Note:** YouTube blocks music videos when the page runs on `127.0.0.1`. For Lyrics use the live site or `http://localhost:8765/`.
 - The lyrics come from lrclib.net while you play; they are not stored in the game.
 

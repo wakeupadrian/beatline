@@ -7,6 +7,8 @@
 window.LYR = (() => {
   const ANSWER_MS = 20000, BUZZ_MS = 5000, STEAL_MS = 15000;
   const LISTEN_GRACE = 30000;            // so lange darf Werbung/Laden dauern, bevor die Antwortzeit trotzdem startet
+  const LRC_TIMEOUT = 8000;              // Zeitgrenze für eine Anfrage an lrclib.net
+  const YT_TIMEOUT = 15000;              // so lange darf der YouTube-Player zum Laden brauchen
   const DECKS = { US: 'US charts', HIPHOP: 'Hiphop & RnB' };
   const DECK_INFO = {
     US: 'Hits from the US charts since 1976 – pop, rock, R&B and hip-hop.',
@@ -75,10 +77,15 @@ window.LYR = (() => {
     if (!L.prep[id]) L.prep[id] = (async () => {
       const d = SYNC[SONGS[id][5]];
       if (!d) return null;
-      const r = await fetch(`https://lrclib.net/api/get/${d[1]}`);
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error('lrclib ' + r.status);
-      const lines = parseLrc((await r.json()).syncedLyrics);
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), LRC_TIMEOUT);
+      let data;
+      try {
+        const r = await fetch(`https://lrclib.net/api/get/${d[1]}`, { signal: ctl.signal });
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error('lrclib ' + r.status);
+        data = await r.json();
+      } finally { clearTimeout(timer); }
+      const lines = parseLrc(data.syncedLyrics);
       for (const v of shuffle(d[2].slice())) {
         const [start, stop, j, k, h] = v;
         if (!lines[j] || !lines[j - 1]) continue;
@@ -158,19 +165,22 @@ window.LYR = (() => {
     const token = {};
     L.loading = token;
     g.phase = 'load'; g.current = null; g.clip = null; g.lyr = null; g.tries = []; g.wrong = []; g.buzzer = null;
-    g.replays = 0; g.result = null; step(g);
+    g.replays = 0; g.result = null; g.loadFail = false; g.stuck = null; step(g);
     render();
-    for (let n = 0; n < 15; n++) {
+    for (let n = 0, fails = 0; n < 15 && fails < 3; n++) {
       if (S.game !== g || L.loading !== token) return;
       if (!g.deck.length) { g.deck = shuffle(g.discard); g.discard = []; }
       if (!g.deck.length) { toast('The deck is empty – game over.', 'error'); S.screen = 'over'; render(); return; }
       const id = g.deck.pop();
       let p;
       try { p = await prepare(id); }
-      catch {   // lrclib nicht erreichbar: Karte zurück, kurz warten, nochmal
-        g.deck.push(id);
-        toast('Lyrics server is slow – trying again …');
-        await new Promise(r => setTimeout(r, 4000));
+      catch {   // lrclib nicht erreichbar: Karte nach unten in den Stapel, kurz warten, mit der nächsten weiter
+        if (S.game !== g || L.loading !== token) return;
+        g.deck.unshift(id);
+        if (++fails < 3) {
+          toast('Lyrics server is slow – trying again …');
+          await new Promise(r => setTimeout(r, 4000));
+        }
         continue;
       }
       if (S.game !== g || L.loading !== token) return;
@@ -184,8 +194,10 @@ window.LYR = (() => {
       prefetch();
       return;
     }
-    toast('Could not load lyrics – check the connection.', 'error');
+    // Aufgeben, aber nicht hängen bleiben: „Try again“ (ly-retry) lädt weiter
     L.loading = null;
+    g.loadFail = true;
+    render();
   }
   // Oberste Karte schon mal vorbereiten, damit der nächste Zug ohne Wartezeit startet
   function prefetch() {
@@ -249,7 +261,24 @@ window.LYR = (() => {
     const now = Date.now();
     switch (act) {
       case 'ly-heard':
-        if (g.phase === 'listen' && controls(g.turn, from)) toAnswer(g);
+        if (g.phase === 'listen' && controls(g.turn, from)) { g.stuck = null; toAnswer(g); }
+        return null;
+      case 'ly-stuck':   // YouTube lädt beim Spieler am Zug nicht: anhalten, statt die Antwortzeit ohne Ton zu starten
+        if (g.phase === 'listen' && controls(g.turn, from)) g.stuck = 'youtube';
+        return null;
+      case 'ly-retry':
+        if (!mayAdvance(g.turn, from)) return null;
+        if (g.phase === 'load' && g.loadFail) loadCard();
+        else if (g.phase === 'listen' && g.stuck) {
+          g.stuck = null; g.playSeq++;
+          g.listenEnd = now + (g.clip.stop - g.clip.start) * 1000 + LISTEN_GRACE;
+        }
+        return null;
+      case 'ly-pass':   // Ausschnitt kam nie an: nächster Spieler, kein Leben weg
+        if (g.phase !== 'listen' || !g.stuck || !mayAdvance(g.turn, from)) return null;
+        lyLog(g, `The song would not play for ${g.players[g.turn].name} – turn skipped, no life lost.`);
+        g.discard.push(g.current);
+        nextTurn(g);
         return null;
       case 'ly-replay': {
         if (g.phase !== 'answer' || !controls(g.turn, from) || g.replays >= 1) return null;
@@ -293,7 +322,8 @@ window.LYR = (() => {
       if (now > g.drawEnd) { lyLog(g, `Drawn: ${g.players[g.turn].name} starts.`); loadCard(); }
       return;
     }
-    if (g.phase === 'listen' && now > g.listenEnd) { toAnswer(g); render(); }
+    // Ausschnitt nie zu Ende gehört gemeldet: anhalten und fragen, niemand soll dafür ein Leben verlieren
+    if (g.phase === 'listen' && !g.stuck && now > g.listenEnd) { g.stuck = 'silent'; render(); }
     else if (g.phase === 'answer' && now > g.timerEnd) { submit(g, g.turn, ''); render(); }
     else if (g.phase === 'steal' && now > g.timerEnd) { submit(g, g.buzzer, ''); render(); }
     else if (g.phase === 'buzz' && now > g.timerEnd) { finish(g, null); render(); }
@@ -319,21 +349,32 @@ window.LYR = (() => {
   const keyOf = g => `${g.songNo}|${g.turn}|${g.step}|${g.phase}`;
 
   // ---------- YouTube-Player (einer pro Gerät, bleibt über alle Neuaufbauten bestehen) ----------
-  const YTP = { player: null, ready: false, loading: false, loadedId: null };
+  // failed: Player kam nicht (Werbeblocker, Netz). Der nächste Abspielversuch baut ihn dann neu auf.
+  const YTP = { player: null, ready: false, loading: false, failed: false, loadedId: null, timer: null };
   let clipReq = null, watch = null, duckT = null;
   function ensurePlayer() {
     if (YTP.loading) return;
-    YTP.loading = true;
+    YTP.loading = true; YTP.failed = false;
+    clearTimeout(YTP.timer);
+    YTP.timer = setTimeout(playerFailed, YT_TIMEOUT);
     const dock = document.createElement('div');
     dock.id = 'yt-dock'; dock.className = 'off';
     dock.innerHTML = '<div id="yt-player"></div>';
     document.body.appendChild(dock);
     const make = () => {
+      if (!dock.isConnected) return;   // inzwischen neu aufgebaut
       YTP.player = new YT.Player('yt-player', {
         width: '100%', height: '100%',
         playerVars: { playsinline: 1, controls: 0, disablekb: 1, rel: 0, modestbranding: 1, iv_load_policy: 3, fs: 0 },
         events: {
-          onReady: () => { YTP.ready = true; setVolume(volume); if (clipReq) startClip(); placeDock(); },
+          onReady: () => {
+            if (!dock.isConnected) return;
+            clearTimeout(YTP.timer);
+            const late = YTP.failed;
+            YTP.ready = true; YTP.failed = false;
+            setVolume(volume); if (clipReq) startClip(); placeDock();
+            if (late) softRender();
+          },
           onApiChange: noCaptions,           // Untertitel-Modul wurde geladen
           onStateChange: e => onPlayerState(e.data),
           onError: e => onPlayerError(e.data),
@@ -346,8 +387,25 @@ window.LYR = (() => {
       window.onYouTubeIframeAPIReady = () => { if (prev) prev(); make(); };
       const s = document.createElement('script');
       s.src = 'https://www.youtube.com/iframe_api';
+      s.onerror = () => { if (dock.isConnected) playerFailed(); };
       document.head.appendChild(s);
     }
+  }
+  function playerFailed() {
+    if (YTP.ready || YTP.failed) return;
+    clearTimeout(YTP.timer);
+    YTP.failed = true;
+    const g = S.game;
+    if (g && g.mode === 'lyrics' && S.screen === 'game' && g.phase === 'listen' && controls(g.turn)) game('ly-stuck');
+    render();
+  }
+  function rebuildPlayer() {
+    const dock = document.getElementById('yt-dock');
+    if (dock) dock.remove();
+    if (window.YT && !window.YT.Player) window.YT = undefined;   // halb geladen: das Skript bricht sonst sofort wieder ab
+    window.onYouTubeIframeAPIReady = undefined;
+    Object.assign(YTP, { player: null, ready: false, loading: false, loadedId: null });
+    ensurePlayer();
   }
   // Untertitel würden die Lösung zeigen. YouTube schaltet sie je nach Konto oder Video von selbst ein
   // und lädt sie pro Video neu, darum bei jedem Video wieder ausschalten.
@@ -386,6 +444,7 @@ window.LYR = (() => {
   }
   function playClip(c, from, to, onEnd) {
     clipReq = { c, from, to, onEnd, at: Date.now() };
+    if (YTP.failed) { rebuildPlayer(); return; }
     if (!YTP.ready) { ensurePlayer(); return; }
     startClip();
   }
@@ -437,7 +496,7 @@ window.LYR = (() => {
     if (!dock) return;
     const slot = document.getElementById('ly-screen');
     // Beim Mischen zeigt der Fernseher Rauschen – dann liegt der Player beiseite
-    if (!slot || slot.classList.contains('static')) { dock.classList.add('off'); return; }
+    if (!slot || YTP.failed || slot.classList.contains('static')) { dock.classList.add('off'); return; }
     const r = box(slot);   // Seiten-Zoom: CSS-px der Seite statt Bildschirm-px
     dock.classList.remove('off');
     dock.style.left = r.left + scrollX / ZOOM + 'px'; dock.style.top = r.top + scrollY / ZOOM + 'px';
@@ -541,10 +600,10 @@ window.LYR = (() => {
   }
   // Retro-Fernseher: das YouTube-Video liegt unverdeckt im Bildschirm, Antenne, Knöpfe und Lämpchen sind Deko
   function tv(g) {
-    const noise = g.phase === 'load' || g.phase === 'draw';
+    const noise = g.phase === 'load' || g.phase === 'draw' || YTP.failed;
     const blocked = L.blocked && ['listen', 'answer', 'reveal'].includes(g.phase);
     const cls = [L.onAir ? 'on' : '', g.phase === 'buzz' ? 'buzz' : '', blocked ? 'blocked' : ''].join(' ');
-    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? `<span class="ly-screen-msg">${g.phase === 'draw' ? 'Who starts?' : 'Next song …'}</span>` : ''}</div>`);
+    return tvBox(cls, `<div id="ly-screen" class="ly-screen ${noise ? 'static' : ''}">${noise ? `<span class="ly-screen-msg">${g.phase === 'draw' ? 'Who starts?' : g.phase === 'load' && !g.loadFail ? 'Next song …' : 'No signal'}</span>` : ''}</div>`);
   }
   // Warteraum: Fernseher mit Rauschen. Ohne die id „ly-screen“, damit der Player hier nie eingeblendet wird
   const idleTv = () => tvBox('idle', '<div class="ly-screen static"><span class="ly-screen-msg">Lyrics</span></div>');
@@ -569,7 +628,7 @@ window.LYR = (() => {
     // Solange der Song läuft, bleibt die Zeile verdeckt – sie erscheint erst, wenn er stoppt
     if (!g.lyr || g.phase === 'load' || g.phase === 'listen' || g.phase === 'draw') {
       return `<div class="ly-stage ly-hold"><div class="ly-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="ly-hold-txt">${g.phase === 'listen' ? 'Listen … the lyrics appear when the song stops' : g.phase === 'draw' ? 'Drawing who starts …' : 'Next song …'}</div></div>`;
+        <div class="ly-hold-txt">${g.loadFail || g.stuck ? 'Paused' : g.phase === 'listen' ? 'Listen … the lyrics appear when the song stops' : g.phase === 'draw' ? 'Drawing who starts …' : 'Next song …'}</div></div>`;
     }
     const prev = g.lyr.prev.split(' ');
     const shown = (prev.length > 10 ? '… ' : '') + prev.slice(-10).join(' ');
@@ -608,6 +667,14 @@ window.LYR = (() => {
     }).join('')}</div>`;
   }
 
+  // Angehalten: Grund für alle, Knöpfe für den Spieler am Zug und den Host
+  function stuckHtml(g, why, pass) {
+    const btns = mayAdvance(g.turn)
+      ? `<button class="primary" data-act="ly-retry">Try again</button>${pass ? '<button class="ghost" data-act="ly-pass">Skip this turn</button>' : ''}`
+      : waitNext(g.players[g.turn].name);
+    return `<p class="ly-msg">${why}</p><div class="ly-result">${btns}</div>`;
+  }
+
   function controlsHtml(g) {
     const A = g.players[g.turn];
     const typer = myTyper(g);
@@ -618,8 +685,12 @@ window.LYR = (() => {
       </div>`;
     switch (g.phase) {
       case 'draw': return `<p class="ly-msg"><b>Who starts?</b> Drawing a player …</p>`;
-      case 'load': return `<p class="ly-msg">Shuffling the next song for <b>${esc(A.name)}</b> …</p>`;
+      case 'load':
+        if (g.loadFail) return stuckHtml(g, 'The lyrics server (lrclib.net) is not answering. Check the connection or switch off your ad blocker for this page.');
+        return `<p class="ly-msg">Shuffling the next song for <b>${esc(A.name)}</b> …</p>`;
       case 'listen':
+        if (g.stuck === 'youtube') return stuckHtml(g, `YouTube won't load for <b>${esc(A.name)}</b>. Often an ad blocker is the reason: switch it off for this page. No life lost.`, true);
+        if (g.stuck) return stuckHtml(g, `The song didn't play for <b>${esc(A.name)}</b>. No life lost.`, true);
         return controls(g.turn)
           ? `<p class="ly-msg"><b>Your turn – listen closely.</b> The song stops right before a line.</p>`
           : `<p class="ly-msg"><b>${esc(A.name)}</b> is up. Listen along – if they miss it, you can buzz.</p>`;
@@ -678,6 +749,7 @@ window.LYR = (() => {
           ${L.logOpen ? `<div class="ly-log">${g.log.map(l => `<p>${esc(l)}</p>`).join('') || '<p class="muted">Nothing yet.</p>'}</div>` : ''}
         </div>
       </div>
+      ${YTP.failed && !g.stuck && g.phase !== 'load' && g.phase !== 'draw' ? '<p class="ly-warn-bar">YouTube won\'t load on this device. Switch off your ad blocker for this page.</p>' : ''}
       ${L.blocked && ['listen', 'answer', 'reveal'].includes(g.phase) ? '<p class="ly-warn-bar">▶ No sound? Tap the TV screen once.</p>' : ''}
       <div class="ly-main">
         <div class="ly-card-col">${g.phase === 'reveal' ? faceCard(g.result.cardId, 'ly-reveal-card') : ''}</div>
@@ -780,6 +852,8 @@ window.LYR = (() => {
     'ly-buzz'() { game('ly-buzz'); },
     'ly-replay'() { game('ly-replay'); },
     'ly-next'() { game('ly-next'); },
+    'ly-retry'() { game('ly-retry'); },
+    'ly-pass'() { game('ly-pass'); },
     'ly-log'() { L.logOpen = !L.logOpen; },
   };
   function input(bind, el) {
