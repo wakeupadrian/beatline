@@ -24,7 +24,7 @@ function dummy() {
 function load() {
   const mem = new Map();
   const ctx = {
-    console, URLSearchParams, URL, TextEncoder, crypto: globalThis.crypto, performance,
+    console, URLSearchParams, URL, TextEncoder, TextDecoder, btoa, atob, crypto: globalThis.crypto, performance,
     localStorage: { getItem: k => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) },
     location: { search: '', pathname: '/', origin: 'http://test', href: 'http://test/', hash: '' },
     history: { replaceState() {} },

@@ -116,7 +116,7 @@ window.GUARD = (() => {
     out.slot = g.slot === null || g.slot === undefined ? null : mustInt(g.slot, 0, 5000);
     out.challenges = list(g.challenges, ROOM_SEATS, token);
     out.passed = list(g.passed || [], ROOM_SEATS, seat);
-    out.current = hidden || g.current === null || g.current < 0 ? -1 : cardId(g.current);
+    out.current = g.current === null ? null : hidden || g.current === -1 ? -1 : cardId(g.current);
     out.trackState = hidden ? oneOf(g.trackState, ['loading', 'ok', 'none'], 'none') : null;
     out.trackUrl = hidden ? appleUrl(g.trackUrl) : null;
     if (out.trackState === 'ok' && !out.trackUrl) out.trackState = 'none';
